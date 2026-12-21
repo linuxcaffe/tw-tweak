@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""tw-tweak: adjust Taskwarrior from the terminal, a tab for each subject.
+
+  tw-tweak                        the Urgency tab
+  tw-tweak urgency [SUBSET]       start at projects, tags, virtual, keywords or a UDA
+  tw-tweak themes [REPORT]        start at the theme tw shows REPORT in
+  tw-tweak themes -l              list the themes; more: tw-tweak themes --help
+
+In the app a tab's number shows it. q quits, asking about anything unsaved in any tab.
+"""
+
+import curses
+import importlib
+import sys
+
+from tw_tui import CP_HDR_DIM, CP_HDR_HL, CP_HEADER, Unavailable, run_curses
+
+VERSION = "0.1.0"
+
+TABS = [("urgency", "Urgency"), ("themes", "Themes")]       # module tweak_<name>, title
+ALIASES = {"theme": "themes"}
+
+
+def start(name, argv=()):
+    return importlib.import_module(f"tweak_{name}").start(list(argv))
+
+
+class Shell:
+    def __init__(self, scr, name, make):
+        self.scr = scr
+        self.screens = {name: make(scr)}
+        self.name = name
+
+    @property
+    def screen(self):
+        return self.screens[self.name]
+
+    def show(self, name):
+        """Switch to a tab, opening it the first time; if it can't open, say why and stay."""
+        if name not in self.screens:
+            try:
+                self.screens[name] = start(name)(self.scr)
+            except Unavailable as e:
+                self.screen.message = str(e)
+                return
+        self.name = name
+        self.screen.enter()
+        self.scr.clear()
+
+    def draw(self):
+        bold = curses.A_BOLD
+        line = [(f" tw-tweak {VERSION} ", curses.color_pair(CP_HDR_DIM))]
+        for i, (name, title) in enumerate(TABS, 1):
+            attr = curses.color_pair(CP_HDR_HL if name == self.name else CP_HEADER)
+            mark = " ✱" if name in self.screens and self.screens[name].pending else ""
+            line += [(f" {i} {title}{mark} ", attr | bold), (" ", curses.color_pair(CP_HEADER))]
+        self.screen.tabs = [line]
+        self.screen.draw()
+
+    def may_quit(self):
+        """Every tab with unsaved changes gets to ask, the one on screen first."""
+        for name in sorted(self.screens, key=lambda n: n != self.name):
+            if self.screens[name].pending:
+                if name != self.name:
+                    self.show(name)
+                    self.draw()
+                if not self.screen.may_quit():
+                    return False
+        return True
+
+    def run(self):
+        curses.curs_set(0)
+        self.scr.keypad(True)
+        self.screen.enter()
+        while True:
+            self.draw()
+            key = self.scr.getch()
+            if ord("1") <= key < ord("1") + len(TABS):
+                self.show(TABS[key - ord("1")][0])
+            elif self.screen.handle(key) is False and self.may_quit():
+                return
+
+
+def main(argv):
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if argv and argv[0] == "--version":
+        print(f"tw-tweak {VERSION}")
+        return 0
+    name = ALIASES.get(argv[0], argv[0]) if argv else TABS[0][0]
+    if name not in [n for n, _ in TABS]:
+        print(f"tw-tweak: no tab '{name}'; there are: {', '.join(n for n, _ in TABS)}", file=sys.stderr)
+        return 2
+    try:
+        make = start(name, argv[1:])
+    except Unavailable as e:
+        print(f"tw-tweak: {e}", file=sys.stderr)
+        return 1
+    run_curses(lambda scr: Shell(scr, name, make).run())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
