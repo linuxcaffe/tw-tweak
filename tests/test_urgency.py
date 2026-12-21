@@ -176,3 +176,81 @@ def test_tui_discards_on_request(tui, ut):
 def test_unknown_subset(tui, ut):
     code, out = tui([], ["urgency", "nope"])
     assert code == 2 and "projects" in out
+
+
+def screen(ut, name="factors"):
+    s = ut.UrgencyScreen(None, ut.Model(), name)
+    s.top, s.info_w = 3, 60
+    s.scr = type("Scr", (), {"getmaxyx": lambda self: (24, 160)})()
+    return s
+
+
+def test_rows_sort_themselves_under_the_cursor(ut):
+    s = screen(ut)
+    s.focus = "values"
+    s.cursor = [v for v, _ in s.rows].index("age")
+    places = []
+    for _ in range(14):
+        s.handle(ut.curses.KEY_RIGHT)
+        assert s.rows[s.cursor][0] == "age"
+        places.append(s.cursor)
+    assert places == sorted(places, reverse=True) and places[-1] == 0
+    for _ in range(25):
+        s.handle(ut.curses.KEY_LEFT)
+    assert s.rows[s.cursor][0] == "age" and s.cursor == len(s.rows) - 1
+    s.handle(ord("u"))
+    assert s.rows == s.model.values(s.subset)
+
+
+def text(ut, s):
+    s.idle()
+    assert not s.idle_due()
+    return [ut._ANSI_RE.sub("", l).strip() for l in s.info[0]], [ut._ANSI_RE.sub("", l).strip() for l in s.info[1]]
+
+
+def test_task_panel_follows_unsaved_changes(ut):
+    add("+a", "project:Home Repair", "--", "tagged one")
+    add("due:yesterday", "--", "due one")
+    subprocess.run(["task", "2", "modify", "priority:H"], check=True, capture_output=True)
+    s = screen(ut)
+    info, calc = text(ut, s)
+    assert any(l.startswith("Description") and "due one" in l for l in info)
+    assert any(l.startswith("due") for l in calc) and calc[-1][0].isdigit()
+    assert not any("Modification" in l or "Priority set" in l for l in info + calc)
+
+    s.coeffs.adjust(ut.project_key("Home Repair"), 50)
+    assert s.idle_due()
+    info, calc = text(ut, s)
+    assert any("tagged one" in l for l in info)
+    assert any(l.startswith("PROJECT Home Repair") and l.endswith("50") for l in calc)
+    assert ut.RC_PATH.read_text() == ""
+
+    s.handle(ord("]"))
+    assert any("due one" in l for l in text(ut, s)[0])
+    s.handle(ord("["))
+    assert s.picked is None and any("tagged one" in l for l in text(ut, s)[0])
+
+
+def test_task_panel_without_urgency_or_tasks(ut):
+    assert text(ut, screen(ut)) == (["no pending tasks"], [])
+    add("--", "plain")
+    info, calc = text(ut, screen(ut))
+    assert any("plain" in l for l in info) and calc == []
+
+
+def test_short_window_keeps_the_description_and_the_calculation(ut, monkeypatch):
+    add("due:yesterday", "--", "buy milk")
+    s = screen(ut)
+    s.idle()
+    shown = []
+    monkeypatch.setattr(ut, "addstr_ansi", lambda win, y, x, line, w: shown.append(ut._ANSI_RE.sub("", line)))
+    s.draw_info(len(s.info[1]) + 2, 0, 60)
+    assert "buy milk" in shown[0] and len(shown) == len(s.info[1]) + 2
+
+
+@pytest.mark.parametrize("size", [(24, 160), (8, 106), (24, 105)])
+def test_tui_with_task_panel(tui, ut, size):
+    add("due:yesterday", "--", "buy milk")
+    code, out = tui([b"\t", RIGHT, b"]", b"i", b"i", b"q", b"d"], size=size)
+    assert code == 0
+    assert ("Most urgent task" in out) == (size[1] >= 106)

@@ -40,10 +40,19 @@ included from `.taskrc`.
 | `=` | type a coefficient |
 | `a` | add a value that isn't listed (a keyword, a new tag) |
 | `x`, `u` | back to the default; undo an unsaved change |
+| `[` `]` | the task panel: a more urgent task, a less urgent one |
+| `i` | show or hide the task panel |
 | `w`, `r`, `q` | write, reread, quit (asks if something is unsaved) |
 
 `*` differs from the default, `✱` isn't written yet, `!` is in urgency.rc but another file
 overrides it. A project's coefficient also covers its subprojects, and coefficients add up.
+
+The heaviest values come first, and the list re-sorts as you change one: keep pressing `→` and it
+climbs, with the cursor on it.
+
+The panel on the right is `task info` for your most urgent task, without its history: each part of
+its urgency, counting your unsaved changes. If a change puts another task on top, the panel shows
+that one. It needs a terminal at least 106 columns wide.
 
 Only the settings you change are written; other lines in the file stay as they are.
 

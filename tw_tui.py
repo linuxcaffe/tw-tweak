@@ -1,12 +1,7 @@
 """tw_tui: the terminal UI that tw-tweak's tabs share.
 
-A tab is a screen object with:
-  enter()       set the colors up; called whenever the tab is shown
-  draw()        paint everything; self.tabs holds the header lines to start with
-  handle(key)   act on a key; False means "quit"
-  pending       what isn't saved yet (empty when nothing is)
-  may_quit()    deal with pending: ask, save or discard; False to stay
-Its module has start(argv), which returns a function making the screen from a curses window.
+A tab is a subclass of Tab. Its module has start(argv), which returns a function making the
+tab from a curses window.
 """
 
 import curses
@@ -28,6 +23,32 @@ THEMES_RC = TASK_DIR / 'config' / 'themes.rc'
 
 class Unavailable(Exception):
     """A tab that can't be opened; the message says why."""
+
+
+class Tab:
+    tabs = ()           # header lines to draw first (the shell's tab row)
+    message = ''        # shown on the status bar until the next key
+    pending = ()        # what isn't saved yet
+
+    def enter(self):
+        """Set the colors up; called whenever the tab is shown."""
+
+    def draw(self):
+        """Paint everything."""
+
+    def handle(self, key):
+        """Act on a key; False means quit."""
+
+    def may_quit(self):
+        """Deal with pending: ask, save or discard; False to stay."""
+        return True
+
+    def idle_due(self):
+        """Whether idle() has work to do, once the keys pause."""
+        return False
+
+    def idle(self):
+        """Work too slow to do on every key; draw() follows."""
 
 # Static curses color pairs (re-initialised when the UI flips light/dark)
 CP_BASE      = 1    # panel text

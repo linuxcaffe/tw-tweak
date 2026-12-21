@@ -12,7 +12,7 @@ from pathlib import Path
 
 from tw_tui import (
     CP_ACTIVE, CP_BASE, CP_DIM, CP_GRABBED, CP_HDR_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER,
-    CP_LINE, CP_SELECTED, CP_STATUS, CP_TITLE, CP_WARN, THEMES_RC, UI, Unavailable,
+    CP_LINE, CP_SELECTED, CP_STATUS, CP_TITLE, CP_WARN, THEMES_RC, UI, Tab, Unavailable,
     _clean_pty, _run_in_pty, addstr_ansi, ask_key, draw_frame, draw_header, draw_status,
     init_colors, line_edit, put, raw_line, reset_ansi_pairs, scroll_to, ui_mode_for,
     wrap_segments, write_raw)
@@ -738,7 +738,7 @@ KEY_SHIFT_UP   = {curses.KEY_SR, ord('K')}
 KEY_SHIFT_DOWN = {curses.KEY_SF, ord('J')}
 
 
-class App:
+class App(Tab):
     def __init__(self, stdscr, themes, themes_rc, taskrc, report):
         self.scr        = stdscr
         self.themes     = themes

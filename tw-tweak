@@ -19,6 +19,7 @@ VERSION = "0.1.0"
 
 TABS = [("urgency", "Urgency"), ("themes", "Themes")]       # module tweak_<name>, title
 ALIASES = {"theme": "themes"}
+IDLE_MS = 80        # keys this long apart count as a pause
 
 
 def start(name, argv=()):
@@ -74,8 +75,12 @@ class Shell:
         self.screen.enter()
         while True:
             self.draw()
+            self.scr.timeout(IDLE_MS if self.screen.idle_due() else -1)
             key = self.scr.getch()
-            if ord("1") <= key < ord("1") + len(TABS):
+            self.scr.timeout(-1)
+            if key == -1:
+                self.screen.idle()
+            elif ord("1") <= key < ord("1") + len(TABS):
                 self.show(TABS[key - ord("1")][0])
             elif self.screen.handle(key) is False and self.may_quit():
                 return

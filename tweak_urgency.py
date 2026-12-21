@@ -9,6 +9,7 @@ Taskwarrior uses (`task _show`), whichever file sets them. Changes go to
 import argparse
 import curses
 import json
+import os
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -16,8 +17,8 @@ from pathlib import Path
 
 from tw_tui import (
     CP_ACTIVE, CP_BASE, CP_DIM, CP_HDR_DIM, CP_HDR_WARN, CP_HEADER, CP_SELECTED, CP_TITLE,
-    TASK_DIR, THEMES_RC, ask_key, draw_frame, draw_header, draw_status, init_colors,
-    line_edit, put, scroll_to, ui_mode_for)
+    TASK_DIR, THEMES_RC, Tab, _clean_pty, _run_in_pty, addstr_ansi, ask_key, draw_frame, draw_header, draw_status, init_colors,
+    line_edit, put, reset_ansi_pairs, scroll_to, ui_mode_for)
 
 RC_PATH = TASK_DIR / "config" / "urgency.rc"
 
@@ -204,6 +205,48 @@ def get_udas():
     return udas
 
 
+def overrides(changes):
+    """rc arguments that make task count with changes as if they were saved."""
+    return [f"rc.{key}={fmt(value)}" for key, value in changes.items()]
+
+
+def rank_tasks(changes):
+    """UUIDs of the pending tasks, the most urgent first."""
+    out = "\n".join(task_lines("rc.gc=off", "rc.context=none", "rc.verbose=nothing",
+                               "rc.json.array=on", *overrides(changes), "status:pending", "export"))
+    tasks = json.loads(out) if out else []
+    return [t["uuid"] for t in sorted(tasks, key=lambda t: (-t["urgency"], t["id"]))]
+
+
+def task_info(uuid, changes, width):
+    """(attributes, urgency calculation): `task info` without its history, in color."""
+    cmd = ["task", "rc.hooks=off", "rc.gc=off", "rc.context=none", "rc.verbose=nothing",
+           "rc.journal.info=off", "rc.color=on", f"rc.defaultwidth={width}",
+           *overrides(changes), uuid, "info"]
+    text = _clean_pty(_run_in_pty(cmd, dict(os.environ, TERM="xterm-256color"), width, 100))
+    return split_info(text.splitlines())
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+_TERM_RE = re.compile(r"\s[-\d.e]+ \*\s+[-\d.e]+ =\s+[-\d.e]+\s*$")
+
+
+def split_info(lines):
+    plain = [_ANSI_RE.sub("", line).strip() for line in lines]
+    while plain and not plain[-1]:
+        plain.pop()
+    lines = lines[:len(plain)]
+    first = next((i for i, line in enumerate(plain) if _TERM_RE.search(line)), None)
+    if first is None:               # nothing adds to this task's urgency
+        return lines, []
+    while first and plain[first - 1]:
+        first -= 1                  # up over the table's heading
+    attributes = lines[:first]
+    while attributes and not plain[len(attributes) - 1]:
+        attributes.pop()
+    return attributes, lines[first:]
+
+
 def count_virtual(tag):
     out = task_lines("rc.gc=off", "rc.context=none", "rc.verbose=nothing",
                      f"+{tag}", "(", "status:pending", "or", "status:waiting", ")", "count")
@@ -348,7 +391,7 @@ class Model:
         return sum(t.get(subset.name) == value for t in self.tasks)
 
     def values(self, subset):
-        """[(value, task count)], the heaviest coefficients first, then the most used."""
+        """[(value, task count)] in order()."""
         values = self.configured(subset)
         if subset is PROJECTS:
             for project in {t["project"] for t in self.tasks if "project" in t}:
@@ -366,10 +409,13 @@ class Model:
             if kind != "date":              # every date is different: only "any value" is useful
                 values |= set(listed) | {str(t[subset.name]) for t in self.tasks if subset.name in t}
         rows = [(v, self.count(subset, v)) for v in values if usable(v)]
-        rows.sort(key=lambda r: (-self.coeffs.value(subset.key(r[0])), -(r[1] or 0), r[0]))
         if subset.prefix.startswith("urgency.uda."):
-            rows.insert(0, (ANY, self.count(subset, ANY)))
-        return rows
+            rows.append((ANY, self.count(subset, ANY)))
+        return self.order(subset, rows)
+
+    def order(self, subset, rows):
+        """The heaviest coefficients first, then the most used."""
+        return sorted(rows, key=lambda r: (-self.coeffs.value(subset.key(r[0])), -(r[1] or 0), r[0] or ""))
 
 # ──────────────────────────────────────────────────────────────
 # Screen
@@ -378,6 +424,8 @@ class Model:
 BAR_CHAR = "▅"
 AXIS_CHAR = "│"
 LEFT_W = 20         # subsets panel
+VALUES_MIN_W = 44   # the task panel leaves the values at least this
+INFO_W = (40, 72)   # task panel, at least and at most
 STEP = 1.0
 FINE_STEP = 0.1
 
@@ -399,15 +447,20 @@ def ui_mode():
     return ui_mode_for(Path(m.group(1)) if m else None)
 
 
-class UrgencyScreen:
+class UrgencyScreen(Tab):
     def __init__(self, scr, model, start=FACTORS.name):
         self.scr = scr
         self.model = model
         self.coeffs = model.coeffs
         self.focus = "subsets" if start == FACTORS.name else "values"
         self.sub_scroll = self.scroll = self.cursor = 0
-        self.message = ""
-        self.tabs = []
+        self.show_info = True
+        self.info_w = 0             # the task panel's width; 0 when it doesn't show
+        self.info = ([], [])
+        self.info_for = None        # what self.info was made from
+        self.ranking = []
+        self.ranking_for = None
+        self.picked = None          # a task's uuid, or None to follow the most urgent
         if self.coeffs.converted:
             self.message = (f"{self.coeffs.converted} old settings Taskwarrior ignored are loaded, "
                             "unsaved: w makes them work")
@@ -419,12 +472,15 @@ class UrgencyScreen:
         self.sub = names.index(name) if name in names else 0
         self.open()
 
-    def open(self, value=ANY):
-        """List the selected subset. The order then stays put while values change."""
+    def open(self):
         self.rows = self.model.values(self.subset)
-        values = [v for v, _ in self.rows]
-        self.cursor = values.index(value) if value in values else 0
-        self.scroll = 0
+        self.cursor = self.scroll = 0
+
+    def resort(self):
+        """Put the rows back in order after a change; the cursor stays on its value."""
+        value = self.rows[self.cursor][0]
+        self.rows = self.model.order(self.subset, self.rows)
+        self.cursor = [v for v, _ in self.rows].index(value)
 
     @property
     def subset(self):
@@ -433,12 +489,55 @@ class UrgencyScreen:
     def key(self):
         return self.subset.key(self.rows[self.cursor][0]) if self.rows else None
 
+    # ── the task panel ─────────────────────────────────────────
+
+    def settings(self):
+        """Everything the ranking depends on, to notice when it's out of date."""
+        return sorted(self.coeffs.effective.items()), sorted(self.coeffs.pending.items())
+
+    def idle_due(self):
+        return bool(self.info_w) and self.info_for != (self.settings(), self.picked, self.info_w)
+
+    def idle(self):
+        settings = self.settings()
+        if self.ranking_for != settings:
+            self.ranking = rank_tasks(self.coeffs.pending)
+            self.ranking_for = settings
+        if self.picked not in self.ranking:
+            self.picked = None
+        uuid = self.picked or (self.ranking[0] if self.ranking else None)
+        self.info = task_info(uuid, self.coeffs.pending, self.info_w - 2) if uuid else (["no pending tasks"], [])
+        self.info_for = (settings, self.picked, self.info_w)
+
+    def step_task(self, step):
+        """Show the next task down or up the ranking; at the top, follow the most urgent again."""
+        if not self.info_w or not self.ranking:
+            self.message = "the task panel is hidden (i, or a wider terminal)"
+            return
+        rank = self.ranking.index(self.picked) if self.picked in self.ranking else 0
+        rank = min(max(0, rank + step), len(self.ranking) - 1)
+        self.picked = self.ranking[rank] if rank else None
+
+    def draw_info(self, body_h, x, width):
+        """The attributes on top; when room is short they give way to the urgency calculation,
+        the description last."""
+        attributes, calc = self.info
+        room = body_h - len(calc) - 1 if calc else body_h
+        if len(attributes) > room:
+            start = next((i for i, line in enumerate(attributes)
+                          if _ANSI_RE.sub("", line).startswith("Description")), 0)
+            attributes = attributes[start:start + max(0, room)]
+        lines = attributes + ([""] if attributes and calc else []) + calc
+        for i, line in enumerate(lines[:body_h]):
+            addstr_ansi(self.scr, self.top + i, x, line, width)
+
     # ── drawing ────────────────────────────────────────────────
 
     def draw(self):
         scr = self.scr
         h, w = scr.getmaxyx()
         scr.erase()
+        reset_ansi_pairs()
         H, D, WN = (curses.color_pair(c) for c in (CP_HEADER, CP_HDR_DIM, CP_HDR_WARN))
         header = [(" ", D)]
         key = self.key()
@@ -449,18 +548,27 @@ class UrgencyScreen:
             header.append((f"  ✱ {len(self.coeffs.pending)} unsaved", WN | curses.A_BOLD))
         draw_header(scr, [*self.tabs, header])
         self.top = len(self.tabs) + 2               # first row of the panels
-        draw_frame(scr, self.top - 1, [(0, "Subsets", self.focus == "subsets"),
-                            (LEFT_W + 1, self.subset.title, self.focus == "values")])
+        room = w - LEFT_W - 2 - VALUES_MIN_W
+        self.info_w = min(room, INFO_W[1]) if self.show_info and room >= INFO_W[0] else 0
+        panels = [(0, "Subsets", self.focus == "subsets"),
+                  (LEFT_W + 1, self.subset.title, self.focus == "values")]
+        if self.info_w:
+            rank = self.ranking.index(self.picked) + 1 if self.picked in self.ranking else 1
+            title = "Most urgent task" if rank == 1 else f"Task {rank} of {len(self.ranking)} by urgency"
+            panels.append((w - self.info_w, title, False))
+        draw_frame(scr, self.top - 1, panels)
         body_h = max(1, h - self.top - 1)
         self.draw_subsets(body_h)
-        self.draw_values(body_h, LEFT_W + 1, w - LEFT_W - 2)
+        self.draw_values(body_h, LEFT_W + 1, w - LEFT_W - 2 - (self.info_w + 1 if self.info_w else 0))
+        if self.info_w:
+            self.draw_info(body_h, w - self.info_w + 1, self.info_w - 2)
         if self.message:
             bar = "  " + self.message
         elif self.focus == "subsets":
-            bar = "  ↑↓ subset   Tab/Enter its values   w write   q quit"
+            bar = "  ↑↓ subset   Tab/Enter its values   [ ] task   i task panel   w write   q quit"
         else:
             bar = "  ←→ ±1  ⇧←→ ±0.1  = type  " + ("a add  " if self.subset.addable else "") + \
-                  "x default  u undo  w write  Tab subsets  q quit"
+                  "x default  u undo  [ ] task  w write  Tab subsets  q quit"
         draw_status(scr, bar)
         scr.refresh()
 
@@ -519,6 +627,7 @@ class UrgencyScreen:
             self.message = f"not a coefficient: {text}"
             return
         self.coeffs.pending[key] = round(value, 4)
+        self.resort()
 
     def add_value(self):
         text = (self.ask(f" add to {self.subset.title.lower()}: ") or "").strip()
@@ -533,6 +642,7 @@ class UrgencyScreen:
         if text not in [v for v, _ in self.rows]:
             self.rows.append((text, self.model.count(self.subset, text)))
         self.cursor = [v for v, _ in self.rows].index(text)
+        self.resort()
         self.message = f"{text}: ←→ or = gives it a coefficient"
 
     def save(self):
@@ -591,7 +701,14 @@ class UrgencyScreen:
             self.model.load()
             self.coeffs.reload()
             self.reload(self.subset.name)
+            self.info_for = self.ranking_for = None
             self.message = "refreshed"
+        elif ch == ord("]"):
+            self.step_task(1)
+        elif ch == ord("["):
+            self.step_task(-1)
+        elif ch == ord("i"):
+            self.show_info = not self.show_info
         elif ch in steps:
             self.move(steps[ch])
         elif ch == ord("\t"):
@@ -603,13 +720,16 @@ class UrgencyScreen:
             self.add_value()
         elif self.rows and ch in adjust:
             self.coeffs.adjust(self.key(), adjust[ch])
+            self.resort()
         elif self.rows and ch in (ord("="), 10, 13):
             self.type_value()
         elif self.rows and ch == ord("x"):
             self.coeffs.reset(self.key())
+            self.resort()
         elif self.rows and ch == ord("u"):
             if self.coeffs.pending.pop(self.key(), None) is None:
                 self.message = "nothing to undo here"
+            self.resort()
         return True
 
 # ──────────────────────────────────────────────────────────────
