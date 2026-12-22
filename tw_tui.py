@@ -50,6 +50,32 @@ class Tab:
     def idle(self):
         """Work too slow to do on every key; draw() follows."""
 
+# ── Files and task ─────────────────────────────────────────────────────────────
+
+def get_taskrc():
+    if 'TASKRC' in os.environ:
+        return Path(os.environ['TASKRC'])
+    return Path.home() / '.taskrc'
+
+
+def rc_path(path):
+    """How an include line names path: ~/… under the home folder, so the rc travels between stations."""
+    path = Path(path).expanduser()
+    try:
+        return '~/' + str(path.relative_to(Path.home()))
+    except ValueError:
+        return str(path)
+
+
+def task_lines(*args):
+    try:
+        out = subprocess.run(["task", "rc.hooks=off", *args], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return []
+    return [line for line in out.splitlines() if line]
+
+
 # Static curses color pairs (re-initialised when the UI flips light/dark)
 CP_BASE      = 1    # panel text
 CP_DIM       = 2    # secondary text
@@ -109,6 +135,15 @@ def ui_mode_for(theme_path):
     if 'dark' in stem:
         return 'dark'
     return 'term'
+
+
+def ui_mode():
+    """light or dark, as the name of the theme in themes.rc says."""
+    try:
+        m = re.search(r"^\s*include\s+(\S+\.theme)", THEMES_RC.read_text(), re.M)
+    except OSError:
+        m = None
+    return ui_mode_for(Path(m.group(1)) if m else None)
 
 
 def init_colors(mode='term'):
@@ -519,3 +554,23 @@ def run_curses(func, *args):
         curses.wrapper(func, *args)
     except KeyboardInterrupt:
         pass
+
+
+def popup(scr, title, lines):
+    """Show lines in a box over the screen and return the key pressed."""
+    h, w = scr.getmaxyx()
+    box_w = min(w, max(map(len, [title, *lines])) + 6)
+    box_h = min(h, len(lines) + 4)
+    if box_w < 4 or box_h < 3:
+        return ask_key(scr, title)
+    win = curses.newwin(box_h, box_w, (h - box_h) // 2, (w - box_w) // 2)
+    win.bkgd(' ', curses.color_pair(CP_BASE))
+    line = curses.color_pair(CP_LINE)
+    for y in range(box_h):
+        left, fill, right = '┌─┐' if y == 0 else '└─┘' if y == box_h - 1 else '│ │'
+        put(win, y, 0, left + fill * (box_w - 2) + right, line)
+    put(win, 0, 2, f' {title} ', curses.color_pair(CP_TITLE) | curses.A_BOLD, box_w - 3)
+    for y, text in enumerate(lines[:box_h - 3], 2):
+        put(win, y, 3, text, None, box_w - 4)
+    win.refresh()
+    return scr.getch()

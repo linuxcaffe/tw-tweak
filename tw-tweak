@@ -4,6 +4,7 @@
   tw-tweak                        the Urgency tab
   tw-tweak urgency [SUBSET]       start at projects, tags, virtual, keywords or a UDA
   tw-tweak themes [REPORT]        start at the theme tw shows REPORT in
+  tw-tweak hooks                  hooks, scripts and rc includes, on and off
   tw-tweak themes -l              list the themes; more: tw-tweak themes --help
 
 In the app a tab's number shows it. q quits, asking about anything unsaved in any tab.
@@ -17,8 +18,8 @@ from tw_tui import CP_HDR_DIM, CP_HDR_HL, CP_HEADER, Unavailable, run_curses
 
 VERSION = "0.1.0"
 
-TABS = [("urgency", "Urgency"), ("themes", "Themes")]       # module tweak_<name>, title
-ALIASES = {"theme": "themes"}
+TABS = [("urgency", "Urgency"), ("themes", "Themes"), ("hooks", "Hooks")]       # module tweak_<name>, title
+ALIASES = {"theme": "themes", "hook": "hooks"}
 IDLE_MS = 80        # keys this long apart count as a pause
 
 

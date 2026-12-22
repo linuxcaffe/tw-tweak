@@ -5,8 +5,9 @@ Adjust Taskwarrior from the terminal: one app, a tab for each subject.
 - **Urgency**: see every urgency coefficient and set it, for a project, tag, keyword or UDA value
 - **Themes**: preview color themes on your own reports, edit colors and rule precedence, and give a
   report a theme of its own
+- **Hooks**: switch hooks, scripts and rc includes on and off, with undo
 
-It replaces `urgency-tweaker` and `theme-select`. A Hooks tab, from `hook-ctrl`, is next.
+It replaces `urgency-tweaker`, `theme-select` and `hook-ctrl`.
 Requires Taskwarrior 2.6.x and Python 3.8+.
 
 ## Usage
@@ -17,11 +18,12 @@ tw-tweak urgency projects     # start at a subset: projects, tags, virtual, keyw
 tw-tweak themes list          # start at the theme tw shows the list report in
 tw-tweak themes -l            # list the themes, numbered
 tw-tweak themes 3 next        # run 'task next' once with theme 3
+tw-tweak hooks                # hooks, scripts and includes; --dir PATH for another hooks folder
 ```
 
-`1` and `2` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
-about anything unsaved in any tab. `tweak-urgency` and `tweak-themes` open one tab: they are what
-the `tw urgency` and `tw theme` keywords run.
+`1`, `2` and `3` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
+about anything unsaved in any tab. `tweak-urgency`, `tweak-themes` and `tweak-hooks` open
+one tab: they are for the `tw urgency`, `tw theme` and `tw hooks` keywords to run.
 
 ## Install
 
@@ -233,6 +235,26 @@ Themes are discovered in this order (first match wins for duplicate names):
 2. `/usr/share/taskwarrior/` — system themes
 3. `/usr/local/share/taskwarrior/`
 4. Any path passed via `--dir PATH`
+
+## Hooks
+
+Three lists: the hooks, in the order Taskwarrior runs them; the scripts in `~/.task/scripts`; and
+the `include` lines of `.taskrc` and of the files it includes. In a narrow terminal one shows at a
+time. `●` is on, `○` off, `✗` a file that isn't there, `→` a link.
+
+| Key | |
+|---|---|
+| `Space`, `Enter` | switch the selected one on or off |
+| `u` | undo, as far back as when you opened the app |
+| `d`, `e` | all hooks off, or on (asks first; `u` puts back the ones that were off) |
+| `m` | move `.taskrc`'s includes to `~/.task/config/included.rc` (asks first; `local.rc` stays) |
+| `Tab` | next list |
+| `r`, `q` | reread, quit |
+
+Changes are made at once: hooks and scripts by their executable bit, includes by commenting out
+the line. Hooks that are links to one file switch together, and the status bar says so. If
+`~/.task` is a git repo (gittw), git records the executable bit, so a hook switched off here is
+switched off on your other stations after a sync.
 
 ## Tests
 

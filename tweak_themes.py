@@ -14,7 +14,7 @@ from tw_tui import (
     CP_ACTIVE, CP_BASE, CP_DIM, CP_GRABBED, CP_HDR_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER,
     CP_LINE, CP_SELECTED, CP_STATUS, CP_TITLE, CP_WARN, THEMES_RC, UI, Tab, Unavailable,
     _clean_pty, _run_in_pty, addstr_ansi, ask_key, draw_frame, draw_header, draw_status,
-    init_colors, line_edit, put, raw_line, reset_ansi_pairs, scroll_to, ui_mode_for,
+    get_taskrc, init_colors, line_edit, put, raw_line, rc_path, reset_ansi_pairs, scroll_to, ui_mode_for,
     wrap_segments, write_raw)
 
 THEME_SEARCH_PATHS = [
@@ -23,14 +23,6 @@ THEME_SEARCH_PATHS = [
     Path('/usr/local/share/taskwarrior'),
 ]
 
-
-def rc_path(path):
-    """How an include line names path: ~/… under the home folder, so the rc travels between stations."""
-    path = Path(path).expanduser()
-    try:
-        return '~/' + str(path.relative_to(Path.home()))
-    except ValueError:
-        return str(path)
 
 LEFT_W   = 32   # theme-list panel width
 LEGEND_W = 44   # colors panel width, at most; it narrows to 32 before it hides
@@ -61,12 +53,6 @@ def find_themes(extra_dir=None):
                 seen.add(f.name)
                 result.append(f)
     return result
-
-
-def get_taskrc():
-    if 'TASKRC' in os.environ:
-        return Path(os.environ['TASKRC'])
-    return Path.home() / '.taskrc'
 
 
 def get_valid_reports():

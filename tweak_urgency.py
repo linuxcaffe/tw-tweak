@@ -11,14 +11,13 @@ import curses
 import json
 import os
 import re
-import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tw_tui import (
     CP_ACTIVE, CP_BASE, CP_DIM, CP_HDR_DIM, CP_HDR_WARN, CP_HEADER, CP_SELECTED, CP_TITLE,
-    TASK_DIR, THEMES_RC, Tab, _clean_pty, _run_in_pty, addstr_ansi, ask_key, draw_frame, draw_header, draw_status, init_colors,
-    line_edit, put, reset_ansi_pairs, scroll_to, ui_mode_for)
+    TASK_DIR, Tab, _clean_pty, _run_in_pty, addstr_ansi, ask_key, draw_frame, draw_header, draw_status, init_colors,
+    line_edit, put, reset_ansi_pairs, scroll_to, task_lines, ui_mode)
 
 RC_PATH = TASK_DIR / "config" / "urgency.rc"
 
@@ -176,15 +175,6 @@ def write_rc(changes):
 # ──────────────────────────────────────────────────────────────
 # Taskwarrior helpers
 # ──────────────────────────────────────────────────────────────
-
-def task_lines(*args):
-    try:
-        out = subprocess.run(["task", "rc.hooks=off", *args], stdin=subprocess.DEVNULL,
-                             capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return []
-    return [line for line in out.splitlines() if line]
-
 
 def get_tasks():
     """Pending and waiting tasks, whatever the context; numbers stay as written."""
@@ -438,15 +428,6 @@ def render_bar(value, scale, half):
            (bar.ljust(half) if value > 0 else " " * half)
 
 
-def ui_mode():
-    """light or dark, as the name of the theme in themes.rc says."""
-    try:
-        m = re.search(r"^\s*include\s+(\S+\.theme)", THEMES_RC.read_text(), re.M)
-    except OSError:
-        m = None
-    return ui_mode_for(Path(m.group(1)) if m else None)
-
-
 class UrgencyScreen(Tab):
     def __init__(self, scr, model, start=FACTORS.name):
         self.scr = scr
@@ -675,6 +656,7 @@ class UrgencyScreen(Tab):
     def enter(self):
         init_colors(ui_mode())
         self.scr.bkgd(" ", curses.color_pair(CP_BASE))
+        self.coeffs.reload()                # another tab may have switched an include
 
     def move(self, step):
         if self.focus == "subsets":
