@@ -11,6 +11,7 @@ import os
 import pty
 import re
 import select
+import shlex
 import struct
 import subprocess
 import sys
@@ -535,6 +536,24 @@ def ask_key(scr, text):
     draw_status(scr, text, curses.color_pair(CP_GRABBED) | curses.A_BOLD)
     scr.refresh()
     return scr.getch()
+
+
+def run_editor(scr, path, line=None):
+    """Open path in $VISUAL or $EDITOR, at line if the editor is known to take +N. Returns
+    (the editor's name, '' or why it couldn't run)."""
+    cmd = shlex.split(os.environ.get('VISUAL') or os.environ.get('EDITOR') or 'vi') or ['vi']
+    name = os.path.basename(cmd[0])
+    if line and name in ('vi', 'vim', 'nvim', 'view', 'nano', 'emacs', 'micro', 'joe', 'ne', 'mcedit', 'kak'):
+        cmd.append(f'+{line}')
+    error = ''
+    curses.endwin()
+    try:
+        subprocess.run([*cmd, str(path)])
+    except OSError as e:
+        error = f"can't run {name}: {e.strerror}"
+    scr.refresh()
+    scr.clear()
+    return name, error
 
 
 def scroll_to(cursor, scroll, height):

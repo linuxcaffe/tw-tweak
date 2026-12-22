@@ -244,7 +244,8 @@ time. `●` is on, `○` off, `✗` a file that isn't there, `→` a link.
 
 | Key | |
 |---|---|
-| `Space`, `Enter` | switch the selected one on or off |
+| `Space` | switch the selected one on or off |
+| `Enter` | open the page of the app it belongs to |
 | `u` | undo, as far back as when you opened the app |
 | `d`, `e` | all hooks off, or on (asks first; `u` puts back the ones that were off) |
 | `m` | move `.taskrc`'s includes to `~/.task/config/included.rc` (asks first; `local.rc` stays) |
@@ -258,6 +259,26 @@ Changes are made at once: hooks and scripts by their executable bit, includes by
 the line. Hooks that are links to one file switch together, and the status bar says so. If
 `~/.task` is a git repo (gittw), git records the executable bit, so a hook switched off here is
 switched off on your other stations after a sync.
+
+### The app page
+
+`Enter` on any hook, script or include opens one page for the whole app: its files on the left,
+and on the right what the selected one holds: Info (from `tw -i`, asked in the background), the
+Readme that `tw -R` opens, the code, or the config with the `include` line that reads it. A `·`
+config has no include line. A file that belongs to no app gets a page of its own.
+
+| Key | |
+|---|---|
+| `Space` | switch the selected file on or off |
+| `a` | the whole app off, or on: its hooks and includes, never its scripts (asks first if an include goes off) |
+| `e` | edit the selected config in `$VISUAL` or `$EDITOR`, then check that Taskwarrior still reads its config |
+| `u` | undo, edits included, unless the file has changed since |
+| `Tab`, `←` `→` | arrows move over the files, or scroll the text |
+| `PgUp`, `PgDn` | scroll the text |
+| `Esc`, `q` | back to the lists, quit |
+
+Only configs can be edited: an update replaces the rest. Files the app writes as it runs
+(`nag-state.rc`) are view only, and credentials (`.creds`) are never shown.
 
 ## Tests
 

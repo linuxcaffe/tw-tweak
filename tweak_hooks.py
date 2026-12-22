@@ -2,6 +2,7 @@
 
 Hooks and scripts are switched with their executable bit, includes by commenting the line
 out. Every change is made at once, and u takes it back.
+Enter opens the page of the app a file belongs to (AppPage; what it knows is in tw_app).
 """
 
 import argparse
@@ -12,10 +13,11 @@ import stat
 import subprocess
 from pathlib import Path
 
+import tw_app
 from tw_tui import (
     CP_ACTIVE, CP_BASE, CP_DIM, CP_HDR_DIM, CP_HDR_WARN, CP_HEADER, CP_SELECTED, CP_TITLE,
     CP_WARN, Tab, Unavailable, ask_key, draw_frame, draw_header, draw_status, get_taskrc,
-    init_colors, popup, put, rc_path, scroll_to, task_lines, ui_mode)
+    init_colors, popup, put, rc_path, run_editor, scroll_to, task_lines, ui_mode)
 
 # In the order Taskwarrior runs them
 HOOK_EVENTS = ("on-launch", "on-add", "on-modify", "on-exit")
@@ -223,6 +225,25 @@ def switch_include(item):
     return rewrite({item.source: "".join(lines)})
 
 
+def switch_app(hooks, includes, on):
+    """Hooks and include lines together, as one change; all or nothing."""
+    undos = []
+
+    def undo():
+        while undos:
+            undos[-1]()
+            undos.pop()
+
+    try:
+        undos.append(switch(hooks, on))
+        for item in includes:
+            undos.append(switch_include(item))
+    except (OSError, Changed):
+        undo()
+        raise
+    return undo
+
+
 def plan_migration(taskrc, included):
     """The includes to move from .taskrc to included.rc. Not local.rc: it is this station's
     own, and has to stay last so that it wins."""
@@ -285,11 +306,369 @@ class Panel:
         return True
 
 
+# ──────────────────────────────────────────────────────────────
+# The app page: Enter on a hook, script or include
+# ──────────────────────────────────────────────────────────────
+
+class Entry:
+    """A row of the page: kind is info, readme, program, config or other; item the Program or, for a
+    config, its Include lines."""
+
+    def __init__(self, kind, name, path=None, item=None):
+        self.kind, self.name, self.path, self.item = kind, name, path, item
+
+    @property
+    def key(self):
+        return self.kind, self.path
+
+
+class AppPage:
+    FILES_W = 38
+
+    def __init__(self, host, path):
+        self.host, self.scr, self.origin = host, host.scr, path
+        self.base = host.base
+        self.app = tw_app.find_app(path, tw_app.app_files(self.base))
+        self.files = Panel("Files")
+        self.in_text = False                # whether the arrows scroll the text
+        self.scroll, self.shown, self.laid = 0, None, None
+        self.tracked = {}
+        self.info = None
+        if self.app:
+            self.info = host.infos.get(self.app) or tw_app.AppInfo(self.app, tw_app.find_tw(self.base))
+            host.infos[self.app] = self.info
+        self.reload()
+        self.select(path)
+
+    def select(self, path):
+        self.files.cursor = next((i for i, r in enumerate(self.files.rows)
+                                  if isinstance(r, Entry) and r.path == path), self.files.cursor)
+
+    def reload(self):
+        """Reread the files, keeping the cursor on the same one."""
+        old = self.files.item
+        self.version, paths = tw_app.app_files(self.base).get(self.app, ("", []))
+        paths, listed = list(paths), set(paths)
+        if self.app:
+            paths += [self.base / tw_app.FOLDERS[kind] / name for name, kind in self.info.files
+                      if kind in tw_app.FOLDERS]
+            paths.append(self.base / "config" / f"{self.app}.rc")
+        paths.append(self.origin)
+        lines = [i for _, found in load_includes(self.host.taskrc) for i in found]
+        hooks, scripts, configs, others, seen = [], [], [], [], set()
+        for path in paths:
+            if path in seen or tw_app.is_secret(path):
+                continue
+            seen.add(path)
+            if not (path.exists() or path.is_symlink() or path in listed or path == self.origin):
+                continue
+            if path.parent == self.host.hooks_dir:
+                hooks.append(Entry("program", path.name, path, Program(path)))
+            elif path.parent == self.host.scripts_dir:
+                scripts.append(Entry("program", path.name, path, Program(path)))
+            elif path.suffix not in SKIP_EXTS:
+                same = [i for i in lines if i.target.resolve() == path.resolve()]
+                if same or path.parent == self.base / "config" or path.suffix in (".rc", ".theme"):
+                    configs.append(Entry("config", path.name, path, same))
+                else:                       # a systemd unit, a library elsewhere…
+                    others.append(Entry("other", path.name, path))
+        hooks.sort(key=lambda e: ((*HOOK_EVENTS, OTHER).index(e.item.event), e.name))
+        rows = [Entry("info", "Info")]
+        readme = next((f for f in [self.base / "docs" / f"{self.app or self.origin.stem}_README.md",
+                                   *(p for p in paths if p.suffix == ".md")] if f.is_file()), None)
+        if readme:
+            rows.append(Entry("readme", "Readme", readme))
+        for title, group in (("hooks", hooks), ("scripts", scripts), ("config", configs), ("other files", others)):
+            rows += [title, *group] if group else []
+        self.files.set(rows)
+        if old:
+            self.files.cursor = next((i for i, r in enumerate(rows)
+                                      if isinstance(r, Entry) and r.key == old.key), self.files.cursor)
+        self.hooks = [e.item for e in hooks if e.item.event != OTHER and e.item.mode is not None]
+        own = {p.resolve() for p in seen}
+        # Not the lines inside the app's own rc: they come and go with it
+        self.includes = [i for e in configs for i in e.item if i.source.resolve() not in own]
+        self.laid = None
+
+    def close(self):
+        if self.info and not self.info.done:
+            self.info.close()
+            del self.host.infos[self.app]
+
+    # ── what can be done with a file ───────────────────────────
+
+    def is_state(self, entry):
+        """A config that a program writes: named so, or installed by the app without being in
+        the registry's list of its files."""
+        if entry.path.stem.endswith("-state"):
+            return True
+        return bool(self.app and self.info.files and entry.path in
+                    tw_app.app_files(self.base).get(self.app, ("", []))[1]
+                    and entry.path.name not in [name for name, _ in self.info.files])
+
+    def state(self, entry):
+        """(mark, color) of a row."""
+        if entry.kind in ("info", "readme"):
+            return " ", CP_BASE
+        if entry.kind == "program":
+            if entry.item.mode is None:
+                return "✗", CP_WARN
+            return ("●", CP_ACTIVE) if entry.item.on else ("○", CP_DIM)
+        if not entry.path.exists():
+            return "✗", CP_WARN
+        if entry.kind == "other":
+            return " ", CP_BASE
+        return ("●", CP_ACTIVE) if any(i.on for i in entry.item) else \
+            ("○", CP_DIM) if entry.item else ("·", CP_BASE)
+
+    def notes(self, entry):
+        """[(text, style)] lines that go above a file's text."""
+        path = entry.path
+        out = [[(rc_path(path), "bold")]]
+        if path.is_symlink():
+            out.append([(f"a link to {rc_path(path.resolve())}", "warn")])
+        if entry.kind == "program":
+            on = "on" if entry.item.on else "off"
+            event = entry.item.event if path.parent == self.host.hooks_dir else "script"
+            out.append([(f"{event}, {on}; read-only here: an update of the app replaces it", "dim")])
+            return out
+        if entry.kind == "other":
+            return [*out, [("read-only here: an update of the app replaces it", "dim")]]
+        for i in entry.item:
+            out.append([(f"{'included' if i.on else 'switched off'}: line {i.line_no + 1} of {rc_path(i.source)}", "dim")])
+        if not entry.item:
+            out.append([("no include line: Taskwarrior doesn't read it, though the app's own programs may", "dim")])
+        if self.is_state(entry):
+            out.append([("written by the app as it runs: view only", "warn")])
+        if path not in self.tracked:
+            self.tracked[path] = tw_app.git_tracks(self.base, path)
+        if self.tracked[path]:
+            out.append([(f"in {rc_path(self.base)}'s git: a gittw sync takes edits to your other stations", "dim")])
+        return out
+
+    # ── drawing ────────────────────────────────────────────────
+
+    def info_lines(self, width):
+        if not self.app:
+            out = tw_app.wrap([("No app in tw's manifest lists this file.", "dim")], width)
+            return [*out, [], [(rc_path(self.origin), "bold")]]
+        fields, out = self.info.fields, []
+        out.append([(self.app, "title"), (f"  {self.version}", "")])
+        if fields.get("Description"):
+            out += [[], *tw_app.wrap([(fields["Description"], "")], width)]
+        out.append([])
+        latest = fields.get("Version")
+        if latest and self.version and latest != self.version:
+            out.append([(f"The registry has {latest}: tw -u {self.app}", "warn")])
+        for name in ("Type", "Repository"):
+            if name in fields:
+                out += tw_app.wrap([(f"{name:<12}", "dim"), (fields[name], "")], width, 12)
+        words = [f"tw {k}" if kind == "command" else f"{e.name}, around every tw command ({kind})"
+                 for e in self.files.items if e.kind == "program" and e.path.parent == self.host.scripts_dir
+                 for k, kind in self.host.wrappers.get(e.name, [])]
+        if words:
+            out += tw_app.wrap([(f"{'Runs as':<12}", "dim"), (", ".join(words), "")], width, 12)
+        if self.hooks:
+            out.append([(f"{'Hooks':<12}", "dim"), (f"{sum(h.on for h in self.hooks)} of {len(self.hooks)} on", "")])
+        for e in self.files.items:
+            if e.kind == "config":
+                word = "missing" if not e.path.exists() else "included" if any(i.on for i in e.item) else \
+                    "include switched off" if e.item else "no include line"
+                out.append([(f"{'Config':<12}", "dim"), (f"{e.name}: {word}", "")])
+        if not self.info.done:
+            out += [[], [("asking tw -i …", "dim")]]
+        elif self.info.error:
+            out += [[], *tw_app.wrap([(self.info.error, "warn")], width)]
+        return out
+
+    def text_lines(self, width):
+        entry = self.files.item
+        if entry.kind == "info":
+            return self.info_lines(width)
+        text, error = tw_app.read_text(entry.path)
+        if entry.kind == "readme":
+            return tw_app.markdown(text, width) if not error else [[(error, "warn")]]
+        out = [line for note in self.notes(entry) for line in tw_app.wrap(note, width)]
+        return [*out, [], *([[(error, "warn")]] if error else tw_app.source(text, width))]
+
+    def draw(self, top, tabs):
+        scr = self.scr
+        h, w = scr.getmaxyx()
+        H, D, WN = (curses.color_pair(c) for c in (CP_HEADER, CP_HDR_DIM, CP_HDR_WARN))
+        head = [(" ", D), (self.app or self.origin.name, H | curses.A_BOLD), (f" {self.version}", D)]
+        if self.host.hooks_off:
+            head.append(("  hooks=off: Taskwarrior runs none of them", WN | curses.A_BOLD))
+        if self.info and "Description" in self.info.fields:
+            head.append((f"  {self.info.fields['Description']}", D))
+        draw_header(scr, [*tabs, head])
+        entry = self.files.item
+        self.body_h = body_h = max(1, h - top - 1)
+        wide = w >= self.FILES_W + 36
+        x = self.FILES_W if wide else 0
+        width = max(1, w - x - 3)
+        if self.shown != entry.key:
+            self.shown, self.scroll, self.laid = entry.key, 0, None
+        if self.laid is None or self.laid[0] != width:
+            self.laid = width, self.text_lines(width)
+        lines = self.laid[1]
+        self.scroll = max(0, min(self.scroll, len(lines) - body_h))
+        title = entry.name
+        if len(lines) > body_h:
+            title += f" {(self.scroll + body_h) * 100 // len(lines)}%"
+        frame = [(0, "Files", not self.in_text), (x, title, self.in_text)]
+        draw_frame(scr, top - 1, frame if wide else [frame[self.in_text]])
+        if wide or not self.in_text:
+            self.draw_files(top, (x or w) - 1, body_h)
+        if wide or self.in_text:
+            bold = curses.A_BOLD
+            styles = {"": (CP_BASE, 0), "title": (CP_TITLE, bold), "code": (CP_ACTIVE, 0), "dim": (CP_DIM, 0),
+                      "bold": (CP_BASE, bold), "warn": (CP_WARN, 0)}
+            for y, line in enumerate(lines[self.scroll:self.scroll + body_h], top):
+                col = 0
+                for text, style in line:
+                    text = tw_app.clip(text, width - col)
+                    pair, attr = styles[style]
+                    put(scr, y, x + 1 + col, text, curses.color_pair(pair) | attr)
+                    col += tw_app.cells(text)
+        draw_status(scr, "  " + (self.host.message or self.keys(entry)))
+        scr.refresh()
+
+    def draw_files(self, top, width, body_h):
+        p = self.files
+        p.scroll = scroll_to(p.cursor, p.scroll, body_h)
+        for y, (i, row) in enumerate(list(enumerate(p.rows))[p.scroll:p.scroll + body_h], top):
+            if isinstance(row, str):
+                put(self.scr, y, 0, f"── {row} ".ljust(width, "─"), curses.color_pair(CP_TITLE) | curses.A_BOLD, width)
+                continue
+            mark, color = self.state(row)
+            attr = curses.color_pair(color)
+            if i == p.cursor:
+                attr = curses.color_pair(CP_TITLE if self.in_text else CP_SELECTED) | curses.A_BOLD
+            put(self.scr, y, 0, f" {mark} {row.name}".ljust(width), attr, width)
+
+    def keys(self, entry):
+        keys = ["Esc back"]
+        if entry.kind == "program" or entry.kind == "config" and entry.item:
+            keys.append("Space on/off")
+        if self.app and (self.hooks or self.includes):
+            keys.append(f"a app {'off' if self.any_on() else 'on'}")
+        if entry.kind == "config" and not self.is_state(entry):
+            keys.append("e edit")
+        if self.host.undo:
+            keys.append(f"u undo {self.host.undo[-1][0]}")
+        return "  ".join([*keys, "Tab files" if self.in_text else "Tab text", "PgUp/PgDn scroll", "q quit"])
+
+    # ── actions ────────────────────────────────────────────────
+
+    def any_on(self):
+        return any(i.on for i in self.hooks + self.includes)
+
+    def toggle(self):
+        entry = self.files.item
+        if entry.kind == "program":
+            self.host.toggle(entry.item)
+        elif entry.kind == "config":
+            if entry.item:
+                self.host.toggle(next((i for i in entry.item if i.on), entry.item[0]))
+            else:
+                self.host.message = f"no include line for {entry.name}, so nothing to switch"
+
+    def toggle_app(self):
+        """All the app's hooks and its includes; never its scripts, which only run when asked."""
+        host, on = self.host, not self.any_on()
+        hooks = [h for h in self.hooks if h.on != on]
+        lines, targets = [], set()
+        for i in self.includes:
+            if i.on != on and not (on and (i.missing or i.target.resolve() in targets)):
+                lines.append(i)
+                targets.add(i.target.resolve())
+        if not self.app or not (hooks or lines):
+            host.message = "no hooks or includes to switch"
+            return
+        state = "on" if on else "off"
+        what = ", ".join(f"{n} {word}{'s' * (n != 1)}" for n, word in
+                         ((len(hooks), "hook"), (len(lines), "include")) if n)
+        if lines and not on and ask_key(
+                self.scr, f"  {self.app} off: {what}. Its rc may define things your tasks or other "
+                          "config use. Go on?   y yes · any other key no") != ord("y"):
+            return
+        if host.do(f"{self.app} {state}", switch_app, hooks, lines, on):
+            host.message = f"{self.app} {state}: {what}; scripts untouched"
+
+    def edit(self):
+        entry, host = self.files.item, self.host
+        if entry.kind != "config":
+            host.message = "only config files can be edited here"
+            return
+        if self.is_state(entry):
+            host.message = f"{entry.name} is written by the app as it runs: view only"
+            return
+        path = entry.path
+        try:
+            before = path.read_bytes()
+            name, error = run_editor(self.scr, path)
+            after = path.read_bytes()
+        except OSError as e:
+            host.message = f"{entry.name}: {e.strerror}"
+            host.reload()
+            return
+        if error or after == before:
+            host.message = error or f"{entry.name} unchanged"
+            return
+
+        def undo():
+            if not path.exists() or path.read_bytes() != after:
+                raise Changed(f"{rc_path(path)} has changed since: not undone")
+            path.write_bytes(before)
+
+        host.undo.append((f"edit of {entry.name}", undo))
+        host.reload()
+        problem = tw_app.config_error()
+        host.message = f"Taskwarrior can't read its config now: {problem}   u undoes the edit" if problem \
+            else f"{entry.name} saved" + ("; Taskwarrior reads its config fine" if any(i.on for i in entry.item) else "")
+
+    def handle(self, key):
+        """Act on a key: False to quit, None to go back to the lists."""
+        page = max(1, self.body_h - 1)
+        steps = {curses.KEY_UP: -1, ord("k"): -1, curses.KEY_DOWN: 1, ord("j"): 1,
+                 curses.KEY_HOME: -10**6, ord("g"): -10**6, curses.KEY_END: 10**6, ord("G"): 10**6}
+        if key in (ord("q"), ord("Q")):
+            return False
+        if key in (27, curses.KEY_BACKSPACE, 127, 8):
+            return None
+        if key in steps:
+            if self.in_text:
+                self.scroll += steps[key]
+            else:
+                self.files.move(steps[key])
+        elif key in (curses.KEY_PPAGE, curses.KEY_NPAGE):
+            self.scroll += page if key == curses.KEY_NPAGE else -page
+        elif key in (ord("\t"), curses.KEY_BTAB, 10, 13):
+            self.in_text = not self.in_text
+        elif key in (curses.KEY_LEFT, curses.KEY_RIGHT):
+            self.in_text = key == curses.KEY_RIGHT
+        elif key == ord(" "):
+            self.toggle()
+        elif key == ord("a"):
+            self.toggle_app()
+        elif key == ord("e"):
+            self.edit()
+        elif key == ord("u"):
+            self.host.undo_last()
+        elif key == ord("r"):
+            self.tracked.clear()
+            self.host.reload()
+            self.host.message = "reread"
+        return True
+
+
 class HooksScreen(Tab):
     def __init__(self, scr, hooks_dir, scripts_dir, taskrc, included):
         self.scr = scr
         self.hooks_dir, self.scripts_dir = hooks_dir, scripts_dir
         self.taskrc, self.included = taskrc, included
+        self.base = included.parent.parent
+        self.page, self.infos = None, {}    # the app page when open; tw -i answers by app
         self.hooks, self.scripts, self.includes = Panel("Hooks"), Panel("Scripts"), Panel("Includes")
         self.panels = [self.hooks, self.scripts, self.includes]
         self.focus = self.hooks
@@ -297,8 +676,8 @@ class HooksScreen(Tab):
         self.reload()
 
     def reload(self):
-        self.apps = read_manifest(self.included.parent.parent)
-        self.wrappers = read_wrappers(self.included.parent.parent)
+        self.apps = read_manifest(self.base)
+        self.wrappers = read_wrappers(self.base)
         self.hooks_off = hooks_are_off()
         programs = load_programs(self.hooks_dir)
         rows = []
@@ -309,6 +688,15 @@ class HooksScreen(Tab):
         self.scripts.set(load_programs(self.scripts_dir))
         self.includes.set([row for path, items in load_includes(self.taskrc)
                            for row in (rc_path(path), *items)])
+        if self.page:
+            self.page.reload()
+
+    def idle_due(self):
+        return bool(self.page and self.page.info and not self.page.info.done)
+
+    def idle(self):
+        if self.page.info.poll():
+            self.page.reload()
 
     # ── drawing ────────────────────────────────────────────────
 
@@ -345,8 +733,11 @@ class HooksScreen(Tab):
         scr = self.scr
         h, w = scr.getmaxyx()
         scr.erase()
-        draw_header(scr, [*self.tabs, self.header()])
         self.top = len(self.tabs) + 2
+        if self.page:
+            self.page.draw(self.top, self.tabs)
+            return
+        draw_header(scr, [*self.tabs, self.header()])
         if w >= HOOKS_W + SCRIPTS_W + INCLUDES_MIN_W:
             x2 = HOOKS_W + SCRIPTS_W
             shown = [(self.hooks, 0, HOOKS_W - 1), (self.scripts, HOOKS_W, SCRIPTS_W - 1),
@@ -359,7 +750,7 @@ class HooksScreen(Tab):
         if self.message:
             bar = "  " + self.message
         else:
-            bar = "  Space on/off" + \
+            bar = "  Space on/off  Enter app page" + \
                   ("  d all off  e all on" if self.focus is self.hooks else "") + \
                   ("  m move .taskrc's to included.rc" if self.focus is self.includes else "") + \
                   (f"  u undo {self.undo[-1][0]}" if self.undo else "") + "  Tab panel  r reread  q quit"
@@ -416,8 +807,8 @@ class HooksScreen(Tab):
             self.reload()
         return True
 
-    def toggle(self):
-        item = self.focus.item
+    def toggle(self, item=None):
+        item = item or self.focus.item
         if item is None:
             return
         state = "off" if item.on else "on"
@@ -432,7 +823,7 @@ class HooksScreen(Tab):
             self.message = f"{item.name} is a link to nothing"
             return
         around = [k for _, k in self.wrappers.get(item.name, []) if k != "command"]
-        if item.on and self.focus is self.scripts and around and \
+        if item.on and item.path.parent == self.scripts_dir and around and \
                 ask_key(self.scr, f"  tw runs {item.name} around every command; tw before 2.23.1 fails "
                                   "without it. Switch it off?   y yes · any other key no") != ord("y"):
             return
@@ -478,8 +869,19 @@ class HooksScreen(Tab):
             self.message = str(e)
         self.reload()
 
+    def open_page(self):
+        item = self.focus.item
+        if item:
+            self.page = AppPage(self, item.target if isinstance(item, Include) else item.path)
+
     def handle(self, key):
         self.message = ""
+        if self.page:
+            going = self.page.handle(key)
+            if going is None:
+                self.page.close()
+                self.page = None
+            return going is not False
         page = max(1, self.scr.getmaxyx()[0] - self.top - 2)
         steps = {curses.KEY_UP: -1, ord("k"): -1, curses.KEY_DOWN: 1, ord("j"): 1,
                  curses.KEY_PPAGE: -page, curses.KEY_NPAGE: page,
@@ -491,8 +893,10 @@ class HooksScreen(Tab):
         elif key in (ord("\t"), curses.KEY_RIGHT, curses.KEY_BTAB, curses.KEY_LEFT):
             step = 1 if key in (ord("\t"), curses.KEY_RIGHT) else -1
             self.focus = self.panels[(self.panels.index(self.focus) + step) % 3]
-        elif key in (ord(" "), 10, 13):
+        elif key == ord(" "):
             self.toggle()
+        elif key in (10, 13):
+            self.open_page()
         elif key in (ord("d"), ord("e")) and self.focus is self.hooks:
             self.switch_all(key == ord("e"))
         elif key == ord("m") and self.focus is self.includes:

@@ -14,8 +14,8 @@ from tw_tui import (
     CP_ACTIVE, CP_BASE, CP_DIM, CP_GRABBED, CP_HDR_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER,
     CP_LINE, CP_SELECTED, CP_STATUS, CP_TITLE, CP_WARN, THEMES_RC, UI, Tab, Unavailable,
     _clean_pty, _run_in_pty, addstr_ansi, ask_key, draw_frame, draw_header, draw_status,
-    get_taskrc, init_colors, line_edit, put, raw_line, rc_path, reset_ansi_pairs, scroll_to, ui_mode_for,
-    wrap_segments, write_raw)
+    get_taskrc, init_colors, line_edit, put, raw_line, rc_path, reset_ansi_pairs, run_editor,
+    scroll_to, ui_mode_for, wrap_segments, write_raw)
 
 THEME_SEARCH_PATHS = [
     Path.home() / '.task' / 'themes',
@@ -1237,22 +1237,15 @@ class App(Tab):
         if dest is None:
             self.message = note
             return
-        editor = os.environ.get('VISUAL') or os.environ.get('EDITOR') or 'vi'
-        cmd = editor.split()
+        n = None
         if at_precedence:
             lines = dest.read_text().splitlines()
             n = next((i + 1 for i, l in enumerate(lines)
                       if re.match(r'^\s*rule\.precedence\.color\s*=', l)), len(lines))
-            if os.path.basename(cmd[0]) in ('vi', 'vim', 'nvim', 'view', 'nano', 'emacs',
-                                            'micro', 'joe', 'ne', 'mcedit', 'kak'):
-                cmd.append(f'+{n}')
-        curses.endwin()
-        subprocess.run(cmd + [str(dest)])
-        self.scr.refresh()
-        self.scr.clear()
+        name, error = run_editor(self.scr, dest, n)
         self.clear_caches()
         self.reload()
-        self.message = note + f"back from {os.path.basename(cmd[0])}"
+        self.message = note + (error or f"back from {name}")
 
     def cycle_report(self, step):
         names = self.reports + self.views
