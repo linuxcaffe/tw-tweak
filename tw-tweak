@@ -4,7 +4,7 @@
   tw-tweak                        the Urgency tab
   tw-tweak urgency [SUBSET]       start at projects, tags, virtual, keywords or a UDA
   tw-tweak themes [REPORT]        start at the theme tw shows REPORT in
-  tw-tweak hooks                  hooks, scripts and rc includes, on and off
+  tw-tweak hooks                  hooks, scripts and rc includes: on and off, and a page per app
   tw-tweak themes -l              list the themes; more: tw-tweak themes --help
 
 In the app a tab's number shows it. q quits, asking about anything unsaved in any tab.

@@ -5,7 +5,8 @@ Adjust Taskwarrior from the terminal: one app, a tab for each subject.
 - **Urgency**: see every urgency coefficient and set it, for a project, tag, keyword or UDA value
 - **Themes**: preview color themes on your own reports, edit colors and rule precedence, and give a
   report a theme of its own
-- **Hooks**: switch hooks, scripts and rc includes on and off, with undo
+- **Hooks**: switch hooks, scripts and rc includes on and off, see which belong together, and open a
+  page for any installed app: its info, readme, code and config, all in one place
 
 It replaces `urgency-tweaker`, `theme-select` and `hook-ctrl`.
 Requires Taskwarrior 2.6.x and Python 3.8+.
@@ -22,7 +23,7 @@ tw-tweak hooks                # hooks, scripts and includes; --dir PATH for anot
 ```
 
 `1`, `2` and `3` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
-about anything unsaved in any tab. `tweak-urgency`, `tweak-themes` and `tweak-hooks` open
+about anything unsaved in any tab (on an app page, `Esc` goes back to the lists). `tweak-urgency`, `tweak-themes` and `tweak-hooks` open
 one tab: they are for the `tw urgency`, `tw theme` and `tw hooks` keywords to run.
 
 ## Install

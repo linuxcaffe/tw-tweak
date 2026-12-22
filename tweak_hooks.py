@@ -932,7 +932,8 @@ class HooksScreen(Tab):
 
 def start(argv):
     parser = argparse.ArgumentParser(prog="tw-tweak hooks",
-                                     description="Switch hooks, scripts and rc includes on and off.")
+                                     description="Switch hooks, scripts and rc includes on and off, "
+                                                 "and see each app's info, readme and config.")
     parser.add_argument("--dir", metavar="PATH", help="another hooks folder")
     parser.add_argument("--dev", action="store_true", help="use ~/.taskrc-dev and ~/.task-dev")
     args = parser.parse_args(argv)

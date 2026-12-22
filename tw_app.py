@@ -80,7 +80,7 @@ class AppInfo:
 
     def parse(self, text):
         for line in text.splitlines():
-            line = line.removeprefix("[tw]")
+            line = line[4:] if line.startswith("[tw]") else line
             entry = re.match(r"^ {4,}(\S+) \((\w+)\)$", line)
             field = re.match(r"^ *([A-Z][\w ]*): (.*)$", line)
             if entry:
@@ -88,7 +88,7 @@ class AppInfo:
             elif field and field.group(2) != "N/A":
                 self.fields[field.group(1)] = field.group(2)
         if "Name" not in self.fields:
-            self.error = "tw -i: " + (text.strip().splitlines() or ["no answer"])[-1].removeprefix("[tw]").strip()
+            self.error = "tw -i: " + (text.strip().splitlines() or ["no answer"])[-1].replace("[tw]", "", 1).strip()
 
 
 def find_tw(base):
