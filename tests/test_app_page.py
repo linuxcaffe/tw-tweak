@@ -185,3 +185,18 @@ def test_tui(tui, home, size):
     code, out = tui([b"\r", b"j", b" ", b"\t", b"j", b"G", b"\t", b"\x1b[5~", b"1", b"3", b"\x1b", b"\r", b"q"],
                     ["hooks"], size)
     assert code == 0
+
+
+def test_relatives(home):
+    hook(home, "lonely", folder=".task/scripts")
+    s = screen(home)
+    marked = lambda: [s.path(r).name for p in s.panels for r in p.rows if s.related(r)]
+    select(s, s.hooks, "on-add_foo.sh")
+    assert marked() == ["on-exit_foo.sh", "foo", "foo.rc"]      # foo.rc by its name alone
+    select(s, s.includes, "foo.rc")
+    assert marked() == ["on-add_foo.sh", "on-exit_foo.sh", "foo"]
+    assert (s.unseen(s.hooks, 2), s.unseen(s.hooks, 20)) == (" ↓1", "")
+    s.hooks.scroll = 2
+    assert s.unseen(s.hooks, 2) == " ↑1"
+    select(s, s.scripts, "lonely")
+    assert marked() == []

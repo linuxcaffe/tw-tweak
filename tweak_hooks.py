@@ -58,20 +58,6 @@ def get_hooks_dir(dev=False):
     return task_dir() / "hooks"
 
 
-def read_manifest(base):
-    """Resolved path → 'app version', for the files tw installed."""
-    apps = {}
-    try:
-        lines = (base / "config" / ".tw_manifest").read_text().splitlines()
-    except OSError:
-        return apps
-    for line in lines:
-        app, version, path = (line.split("|") + ["", ""])[:3]
-        if path:
-            apps[str(Path(path).expanduser())] = f"{app} {version}"
-    return apps
-
-
 def read_wrappers(base):
     """Script name → [(keyword, type)], from tw's registry: what tw runs the script for."""
     wrappers = {}
@@ -676,7 +662,7 @@ class HooksScreen(Tab):
         self.reload()
 
     def reload(self):
-        self.apps = read_manifest(self.base)
+        apps = tw_app.app_files(self.base)
         self.wrappers = read_wrappers(self.base)
         self.hooks_off = hooks_are_off()
         programs = load_programs(self.hooks_dir)
@@ -688,8 +674,25 @@ class HooksScreen(Tab):
         self.scripts.set(load_programs(self.scripts_dir))
         self.includes.set([row for path, items in load_includes(self.taskrc)
                            for row in (rc_path(path), *items)])
+        self.apps = {}                      # path → (app, version)
+        for path in {self.path(i) for p in self.panels for i in p.items}:
+            app = tw_app.find_app(path, apps)
+            if app:
+                self.apps[path] = app, apps[app][0]
         if self.page:
             self.page.reload()
+
+    @staticmethod
+    def path(item):
+        return item.target if isinstance(item, Include) else item.path
+
+    def related(self, row):
+        """Whether row belongs to the app of the selected item, and isn't that item."""
+        item = self.focus.item
+        if item is None or row is item or isinstance(row, str):
+            return False
+        app = self.apps.get(self.path(item))
+        return app is not None and self.apps.get(self.path(row)) == app
 
     def idle_due(self):
         return bool(self.page and self.page.info and not self.page.info.done)
@@ -705,6 +708,10 @@ class HooksScreen(Tab):
         self.scr.bkgd(" ", curses.color_pair(CP_BASE))
         self.reload()
 
+    def app_name(self, item, attr):
+        app = self.apps.get(self.path(item))
+        return [("  " + " ".join(app), attr)] if app else []
+
     def header(self):
         H, D, WN = (curses.color_pair(c) for c in (CP_HEADER, CP_HDR_DIM, CP_HDR_WARN))
         segs, item = [(" ", D)], self.focus.item
@@ -716,14 +723,13 @@ class HooksScreen(Tab):
                 segs.append((f" → {rc_path(item.path.resolve())}", H))
             if item.mode is None:
                 segs.append(("  nothing there", WN))
-            app = self.apps.get(str(item.path))
-            if app:
-                segs.append((f"  {app}", D))
+            segs += self.app_name(item, D)
             if self.focus is self.scripts:
                 segs += [(f"  tw {keyword}" if kind == "command" else f"  tw runs it around every command ({kind})", D)
                          for keyword, kind in self.wrappers.get(item.name, [])]
         elif item:
             segs += [(rc_path(item.target), H | curses.A_BOLD),
+                     *self.app_name(item, D),
                      (f"  line {item.line_no + 1} of {rc_path(item.source)}", D)]
             if item.missing:
                 segs.append(("  no such file", WN))
@@ -744,9 +750,13 @@ class HooksScreen(Tab):
                      (self.includes, x2, w - x2 - 1)]
         else:                               # no room side by side: the focused one alone
             shown = [(self.focus, 0, w - 1)]
-        draw_frame(scr, self.top - 1, [(x, self.title(p), p is self.focus) for p, x, _ in shown])
+        body_h = max(1, h - self.top - 1)
+        for panel, _, _ in shown:
+            self.scroll_panel(panel, body_h)
+        draw_frame(scr, self.top - 1, [(x, self.title(p) + self.unseen(p, body_h), p is self.focus)
+                                       for p, x, _ in shown])
         for panel, x, width in shown:
-            self.draw_panel(panel, x, width, max(1, h - self.top - 1))
+            self.draw_panel(panel, x, width, body_h)
         if self.message:
             bar = "  " + self.message
         else:
@@ -761,13 +771,22 @@ class HooksScreen(Tab):
         items = [i for i in panel.items if getattr(i, "event", None) != OTHER or panel is self.scripts]
         return f"{panel.title} {sum(i.on for i in items)}/{len(items)}"
 
+    def unseen(self, panel, body_h):
+        """How many of the selected item's relatives are scrolled out of view, and which way."""
+        spots = [i for i, row in enumerate(panel.rows) if self.related(row)]
+        above = sum(i < panel.scroll for i in spots)
+        below = sum(i >= panel.scroll + body_h for i in spots)
+        return (f" ↑{above}" if above else "") + (f" ↓{below}" if below else "")
+
+    def scroll_panel(self, panel, body_h):
+        panel.scroll = scroll_to(panel.cursor, panel.scroll, body_h)
+        if panel.scroll == panel.cursor and panel.cursor and isinstance(panel.rows[panel.cursor - 1], str):
+            panel.scroll -= body_h > 1      # keep the heading above the cursor in view
+
     def draw_panel(self, panel, x, width, body_h):
         if not panel.items:
             put(self.scr, self.top, x + 1, "none", curses.color_pair(CP_DIM), width - 1)
             return
-        panel.scroll = scroll_to(panel.cursor, panel.scroll, body_h)
-        if panel.scroll == panel.cursor and panel.cursor and isinstance(panel.rows[panel.cursor - 1], str):
-            panel.scroll -= body_h > 1      # keep the heading above the cursor in view
         for i, row in enumerate(panel.rows[panel.scroll:panel.scroll + body_h], panel.scroll):
             y = self.top + i - panel.scroll
             if isinstance(row, str):
@@ -785,6 +804,8 @@ class HooksScreen(Tab):
                 attr = curses.color_pair(CP_WARN if broken and (row.on or isinstance(row, Program)) else
                                          CP_ACTIVE if row.on else CP_DIM)
             put(self.scr, y, x, text, attr, width)
+            if self.related(row):
+                put(self.scr, y, x, "▌", curses.color_pair(CP_TITLE) | curses.A_BOLD, width)
 
     def name(self, row):
         if isinstance(row, Include):
@@ -872,7 +893,7 @@ class HooksScreen(Tab):
     def open_page(self):
         item = self.focus.item
         if item:
-            self.page = AppPage(self, item.target if isinstance(item, Include) else item.path)
+            self.page = AppPage(self, self.path(item))
 
     def handle(self, key):
         self.message = ""

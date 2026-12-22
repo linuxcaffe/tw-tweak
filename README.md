@@ -240,7 +240,8 @@ Themes are discovered in this order (first match wins for duplicate names):
 
 Three lists: the hooks, in the order Taskwarrior runs them; the scripts in `~/.task/scripts`; and
 the `include` lines of `.taskrc` and of the files it includes. In a narrow terminal one shows at a
-time. `●` is on, `○` off, `✗` a file that isn't there, `→` a link.
+time. `●` is on, `○` off, `✗` a file that isn't there, `→` a link. A bar `▌` marks the other files
+of the selected one's app; `↑2` or `↓2` in a list's title says how many of them are out of view.
 
 | Key | |
 |---|---|
