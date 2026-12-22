@@ -111,6 +111,27 @@ def test_all_off_and_undo_keeps_who_was_off(home, monkeypatch):
     assert {p.name: p.on for p in s.hooks.items} == {"on-add_a": True, "on-exit_b": False, "lib.py": True}
 
 
+def test_a_script_tw_needs_asks_first(home, monkeypatch):
+    (home / ".task/config/.tw_wrappers").write_text(
+        "theme|theme.py|Themes|command\nswitch|wrap.py|Switching|pre-exec\n")
+    for name in ("theme.py", "wrap.py"):
+        hook(home, name, folder=".task/scripts")
+    s = screen(home)
+    asked = []
+    monkeypatch.setattr(th, "ask_key", lambda scr, text: asked.append(text) or ord("n"))
+    select(s, s.scripts, "wrap.py")
+    s.toggle()
+    assert asked and s.scripts.item.on
+    monkeypatch.setattr(th, "ask_key", lambda scr, text: ord("y"))
+    s.toggle()
+    assert not s.scripts.item.on
+    monkeypatch.setattr(th, "ask_key", None)        # on again, or a command: no question
+    s.toggle()
+    select(s, s.scripts, "theme.py")
+    s.toggle()
+    assert [p.on for p in s.scripts.items] == [False, True]
+
+
 def rc(name):
     return subprocess.run(["task", "rc.hooks=off", "_get", f"rc.{name}"], capture_output=True,
                           text=True).stdout.strip()

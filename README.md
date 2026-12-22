@@ -251,6 +251,9 @@ time. `●` is on, `○` off, `✗` a file that isn't there, `→` a link.
 | `Tab` | next list |
 | `r`, `q` | reread, quit |
 
+A script that `tw` runs around every command (a pre-exec or filter wrapper, such as
+`theme-wrap.py`) asks before it goes off: `tw` before 2.23.1 fails without it.
+
 Changes are made at once: hooks and scripts by their executable bit, includes by commenting out
 the line. Hooks that are links to one file switch together, and the status bar says so. If
 `~/.task` is a git repo (gittw), git records the executable bit, so a hook switched off here is

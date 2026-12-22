@@ -69,6 +69,21 @@ def read_manifest(base):
             apps[str(Path(path).expanduser())] = f"{app} {version}"
     return apps
 
+
+def read_wrappers(base):
+    """Script name → [(keyword, type)], from tw's registry: what tw runs the script for."""
+    wrappers = {}
+    try:
+        lines = (base / "config" / ".tw_wrappers").read_text().splitlines()
+    except OSError:
+        return wrappers
+    for line in lines:
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) > 1 and not line.startswith("#"):
+            kind = parts[3].lower() if len(parts) > 3 else "command"
+            wrappers.setdefault(parts[1], []).append((parts[0], kind))
+    return wrappers
+
 # ──────────────────────────────────────────────────────────────
 # Hooks and scripts
 # ──────────────────────────────────────────────────────────────
@@ -283,6 +298,7 @@ class HooksScreen(Tab):
 
     def reload(self):
         self.apps = read_manifest(self.included.parent.parent)
+        self.wrappers = read_wrappers(self.included.parent.parent)
         self.hooks_off = hooks_are_off()
         programs = load_programs(self.hooks_dir)
         rows = []
@@ -315,6 +331,9 @@ class HooksScreen(Tab):
             app = self.apps.get(str(item.path))
             if app:
                 segs.append((f"  {app}", D))
+            if self.focus is self.scripts:
+                segs += [(f"  tw {keyword}" if kind == "command" else f"  tw runs it around every command ({kind})", D)
+                         for keyword, kind in self.wrappers.get(item.name, [])]
         elif item:
             segs += [(rc_path(item.target), H | curses.A_BOLD),
                      (f"  line {item.line_no + 1} of {rc_path(item.source)}", D)]
@@ -411,6 +430,11 @@ class HooksScreen(Tab):
             return
         if item.mode is None:
             self.message = f"{item.name} is a link to nothing"
+            return
+        around = [k for _, k in self.wrappers.get(item.name, []) if k != "command"]
+        if item.on and self.focus is self.scripts and around and \
+                ask_key(self.scr, f"  tw runs {item.name} around every command; tw before 2.23.1 fails "
+                                  "without it. Switch it off?   y yes · any other key no") != ord("y"):
             return
         same = [p.name for p in self.hooks.items + self.scripts.items
                 if p.file == item.file and p.path != item.path]
