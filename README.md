@@ -27,17 +27,31 @@ tw-tweak hooks                # hooks, scripts and includes; --dir PATH for anot
 
 `1` to `4` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
 about anything unsaved in any tab (on an app page, `Esc` goes back to the lists). `tweak-urgency`, `tweak-themes`, `tweak-hooks`
-and `tweak-reports` open one tab: they are for `tw` keywords (`tw urgency`, `tw theme`, `tw hooks`) to run.
+and `tweak-reports` open one tab: they are for the `tw` keywords (`tw urgency`, `tw theme`, `tw hooks`, `tw report`) to run.
 
 ## Install
 
-Not in the awesome-taskwarrior registry yet. Run `tw-tweak` from a clone.
+With [awesome-taskwarrior](https://github.com/linuxcaffe/awesome-taskwarrior)'s `tw`:
+
+```bash
+tw -I tw-tweak
+```
+
+It also gives `tw` the keywords `tw urgency`, `tw theme`, `tw hooks` and `tw report`. (`tw reports` is still
+Taskwarrior's own list of reports.) Without `tw`, run `tw-tweak` from a clone.
+
+**Coming from `urgency-tweaker`, `theme-select` or `hook-ctrl`?** Install tw-tweak first, then remove them
+(`tw -r urgency-tweaker`, and so on, one at a time). In that order, your `urgency.rc`, `themes.rc` and per-report
+themes stay as they are, and tw-tweak uses them.
+
+`tw -r tw-tweak` removes the program and keeps your settings: `urgency.rc`, `themes.rc` and `reports.rc` in
+`~/.task/config/` stay, and stay in effect.
 
 ## Urgency
 
 Pick a subset on the left, then give its values a coefficient. The number beside a value is how
 many pending or waiting tasks it touches. Changes go to `~/.task/config/urgency.rc`, which must be
-included from `.taskrc`.
+included from `.taskrc` (`tw -I` sees to that).
 
 | Key | |
 |---|---|
