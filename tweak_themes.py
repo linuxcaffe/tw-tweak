@@ -229,15 +229,16 @@ def _make_preview_rc(taskrc, theme_path):
 
 
 def get_preview(taskrc, theme_path, report, cols, rows=40, prec_override=None,
-                clog=False, is_report=True):
+                clog=False, is_report=True, overrides=()):
     """Return list of output lines for the given theme/report (cached).
 
     prec_override: if set, passed as rc.rule.precedence.color= so a reorder shows
     without writing the file. clog: run the output through tw-clog, as tw would.
     is_report: a report takes limit:page (task sizes it to the pty); a view like
-    calendar takes no filter.
+    calendar takes no filter. overrides: more rc.<name>=<value> arguments, such as a
+    report's unsaved settings.
     """
-    key = (str(theme_path), report, cols, rows, prec_override or '', clog)
+    key = (str(theme_path), report, cols, rows, prec_override or '', clog, tuple(overrides))
     if key in _preview_cache:
         return _preview_cache[key]
 
@@ -250,7 +251,7 @@ def get_preview(taskrc, theme_path, report, cols, rows=40, prec_override=None,
         if prec_override:
             cmd.append(f'rc.rule.precedence.color={prec_override}')
         cmd += [f'rc.defaultwidth={cols}', 'rc.color=on', 'rc.hooks=off',
-                'rc.verbose=label,blank']
+                'rc.verbose=label,blank', *overrides]
         if is_report:
             cmd.append('limit:page')
         cmd.append(report)

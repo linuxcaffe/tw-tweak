@@ -4,6 +4,7 @@
   tw-tweak                        the Urgency tab
   tw-tweak urgency [SUBSET]       start at projects, tags, virtual, keywords or a UDA
   tw-tweak themes [REPORT]        start at the theme tw shows REPORT in
+  tw-tweak reports [REPORT]       build a report: columns, labels, sort and filter, with a live preview
   tw-tweak hooks                  hooks, scripts and rc includes: on and off, and a page per app
   tw-tweak themes -l              list the themes; more: tw-tweak themes --help
 
@@ -18,8 +19,9 @@ from tw_tui import CP_HDR_DIM, CP_HDR_HL, CP_HEADER, Unavailable, run_curses
 
 VERSION = "0.1.0"
 
-TABS = [("urgency", "Urgency"), ("themes", "Themes"), ("hooks", "Hooks")]       # module tweak_<name>, title
-ALIASES = {"theme": "themes", "hook": "hooks"}
+TABS = [("urgency", "Urgency"), ("themes", "Themes"), ("hooks", "Hooks"),
+        ("reports", "Reports")]                     # module tweak_<name>, title
+ALIASES = {"theme": "themes", "hook": "hooks", "report": "reports"}
 IDLE_MS = 80        # keys this long apart count as a pause
 
 

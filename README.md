@@ -7,6 +7,8 @@ Adjust Taskwarrior from the terminal: one app, a tab for each subject.
   report a theme of its own
 - **Hooks**: switch hooks, scripts and rc includes on and off, see which belong together, and open a
   page for any installed app: its info, readme, code and config, all in one place
+- **Reports**: change a report's columns, formats, labels, sort and filter, or make a new one, with a
+  live preview on your own tasks
 
 It replaces `urgency-tweaker`, `theme-select` and `hook-ctrl`.
 Requires Taskwarrior 2.6.x and Python 3.8+.
@@ -19,12 +21,13 @@ tw-tweak urgency projects     # start at a subset: projects, tags, virtual, keyw
 tw-tweak themes list          # start at the theme tw shows the list report in
 tw-tweak themes -l            # list the themes, numbered
 tw-tweak themes 3 next        # run 'task next' once with theme 3
+tw-tweak reports list         # change the list report
 tw-tweak hooks                # hooks, scripts and includes; --dir PATH for another hooks folder
 ```
 
-`1`, `2` and `3` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
-about anything unsaved in any tab (on an app page, `Esc` goes back to the lists). `tweak-urgency`, `tweak-themes` and `tweak-hooks` open
-one tab: they are for the `tw urgency`, `tw theme` and `tw hooks` keywords to run.
+`1` to `4` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
+about anything unsaved in any tab (on an app page, `Esc` goes back to the lists). `tweak-urgency`, `tweak-themes`, `tweak-hooks`
+and `tweak-reports` open one tab: they are for `tw` keywords (`tw urgency`, `tw theme`, `tw hooks`) to run.
 
 ## Install
 
@@ -281,6 +284,37 @@ config has no include line. A file that belongs to no app gets a page of its own
 
 Only configs can be edited: an update replaces the rest. Files the app writes as it runs
 (`nag-state.rc`) are view only, and credentials (`.creds`) are never shown.
+
+## Reports
+
+Pick a report on the left, change its columns in the middle and its filter, sort, description and
+context on the right. The preview below is the report as `tw` would show it, in its own theme and at
+your terminal's width, with your unsaved changes in it.
+
+| Key | |
+|---|---|
+| `Tab` | next panel |
+| `[` `]` | previous or next report, from any panel |
+| `←` `→` | the column's next format (`due`, `due.relative`, `due.countdown`…) |
+| `a`, `x` | add a column after this one (`Tab` completes names, and formats after a dot); remove it |
+| `J` `K` | move the column down or up (or Shift with the arrows) |
+| `=` | type the column's label |
+| `s` | sort by the column: up, down, not at all. `1▲` is the first sort column, `/` a break between groups |
+| `Enter` | in the settings: edit one; the preview follows as you type a filter or sort |
+| `n` | on the list: a new report, starting as a copy of this one |
+| `R` | on the list: take your changes out, back to the original (asks first) |
+| `c` | preview without your current context |
+| `u`, `w`, `r`, `q` | undo, write, reread, quit (asks if something is unsaved) |
+
+`●` has changes in `reports.rc`, `✱` has some that aren't written yet.
+
+Only what you change is written, to `~/.task/config/reports.rc`. The files that define the reports
+stay as they are, so an app's update still reaches the settings you haven't changed. The first `w`
+adds the include line, to `included.rc` if you have one, else to `.taskrc`. If a later file sets the
+same thing, the status bar says your change isn't in effect.
+
+For a narrow column that says whose a task is, give the attribute a symbol
+(`uda.user.indicator=👤`) and add `user.indicator`.
 
 ## Tests
 

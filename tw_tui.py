@@ -16,6 +16,7 @@ import struct
 import subprocess
 import sys
 import termios
+import unicodedata
 from pathlib import Path
 
 TASK_DIR  = Path.home() / '.task'
@@ -284,6 +285,32 @@ def _parse_segments(text):
     return segments
 
 
+def cells(text):
+    """How many columns text takes on screen: an emoji takes two, a combining mark none."""
+    if text.isascii():
+        return len(text)
+    return sum(0 if unicodedata.combining(c) or c in '\ufe0e\ufe0f\u200d' else
+               2 if unicodedata.east_asian_width(c) in 'WF' else 1 for c in text)
+
+
+def clip(text, width):
+    """As much of text as fits in width columns."""
+    if cells(text) <= width:
+        return text
+    used = 0
+    for i, c in enumerate(text):
+        used += cells(c)
+        if used > width:
+            return text[:i]
+    return text
+
+
+def pad(text, width):
+    """text clipped or filled out to exactly width columns."""
+    text = clip(text, width)
+    return text + ' ' * (width - cells(text))
+
+
 def addstr_ansi(win, y, x, text, max_w):
     """Write ANSI-colored text to a curses window, clipped to max_w columns."""
     col   = x
@@ -291,7 +318,7 @@ def addstr_ansi(win, y, x, text, max_w):
     for chunk, fg, bg, attrs in _parse_segments(text):
         if col >= limit:
             break
-        chunk = chunk[:limit - col]
+        chunk = clip(chunk, limit - col)
         if not chunk:
             continue
         pair = _ansi_pair(fg, bg)
@@ -299,7 +326,7 @@ def addstr_ansi(win, y, x, text, max_w):
             win.addstr(y, col, chunk, attrs | curses.color_pair(pair))
         except curses.error:
             pass
-        col += len(chunk)
+        col += cells(chunk)
 
 
 # ── Running task in a pty ──────────────────────────────────────────────────────
@@ -425,7 +452,7 @@ def line_edit(scr, y, prompt, initial='', complete=None, seps=' ', on_idle=None,
                                  for i, m in enumerate(cycle[1]))
                 put(scr, y - 1, 0, (' ' + opts).ljust(w - 1), curses.color_pair(CP_HEADER), w - 1)
             try:
-                scr.move(y, len(prompt) + pos - off)
+                scr.move(y, len(prompt) + cells(buf[off:pos]))
             except curses.error:
                 pass
             scr.refresh()
@@ -495,6 +522,10 @@ def line_edit(scr, y, prompt, initial='', complete=None, seps=' ', on_idle=None,
                     buf, pos = buf[:start] + matches[0] + buf[pos:], start + len(matches[0])
             elif 32 <= key < 127:
                 buf, pos = buf[:pos] + chr(key) + buf[pos:], pos + 1
+            elif 0xc2 <= key <= 0xf4:                       # the first byte of a UTF-8 character
+                more = 1 if key < 0xe0 else 2 if key < 0xf0 else 3
+                char = bytes([key] + [scr.getch() & 0xff for _ in range(more)]).decode(errors='ignore')
+                buf, pos = buf[:pos] + char + buf[pos:], pos + len(char)
     finally:
         curses.curs_set(0)
         scr.timeout(-1)
@@ -510,15 +541,16 @@ def draw_header(scr, lines):
         put_segments(scr, y, 0, segs, w - 1)
 
 
-def draw_frame(scr, top, panels):
-    """The title row at top and the lines between panels, down to the status bar.
+def draw_frame(scr, top, panels, bottom=None):
+    """The title row at top and the lines between panels, down to the status bar or row bottom.
     panels: [(x, title, focused)], left to right."""
     h, w = scr.getmaxyx()
+    bottom = h - 1 if bottom is None else bottom
     line = curses.color_pair(CP_LINE)
     put(scr, top, 0, '─' * (w - 1), line)
     for x, _, _ in panels[1:]:
         put(scr, top, x - 1, '┬', line)
-        for y in range(top + 1, h - 1):
+        for y in range(top + 1, bottom):
             put(scr, y, x - 1, '│', line)
     for x, title, focused in panels:
         attr = curses.color_pair(CP_TITLE_ON if focused else CP_TITLE) | curses.A_BOLD
