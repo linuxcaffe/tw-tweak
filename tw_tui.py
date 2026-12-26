@@ -423,6 +423,16 @@ def wrap_segments(segments, width, indent=0):
     return lines
 
 
+def read_char(scr, key):
+    """The character that starts with key: the rest of a UTF-8 one is read; '' for a special key."""
+    if 32 <= key < 127:
+        return chr(key)
+    if 0xc2 <= key <= 0xf4:
+        more = 1 if key < 0xe0 else 2 if key < 0xf0 else 3
+        return bytes([key] + [scr.getch() & 0xff for _ in range(more)]).decode(errors='ignore')
+    return ''
+
+
 # ── Line editor (readline keys) ────────────────────────────────────────────────
 
 def line_edit(scr, y, prompt, initial='', complete=None, seps=' ', on_idle=None, idle_ms=350):
@@ -520,11 +530,8 @@ def line_edit(scr, y, prompt, initial='', complete=None, seps=' ', on_idle=None,
                 else:
                     cycle = (start, matches, 0)
                     buf, pos = buf[:start] + matches[0] + buf[pos:], start + len(matches[0])
-            elif 32 <= key < 127:
-                buf, pos = buf[:pos] + chr(key) + buf[pos:], pos + 1
-            elif 0xc2 <= key <= 0xf4:                       # the first byte of a UTF-8 character
-                more = 1 if key < 0xe0 else 2 if key < 0xf0 else 3
-                char = bytes([key] + [scr.getch() & 0xff for _ in range(more)]).decode(errors='ignore')
+            else:
+                char = read_char(scr, key)
                 buf, pos = buf[:pos] + char + buf[pos:], pos + len(char)
     finally:
         curses.curs_set(0)

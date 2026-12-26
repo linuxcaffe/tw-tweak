@@ -145,6 +145,26 @@ def resolve_include(source, name):
     return next((p for p in places if p.exists()), places[0])
 
 
+def rc_lines(taskrc):
+    """(file, line number, that file's lines) for every line of taskrc and all it includes, in the
+    order task reads them: of the lines that set one thing, the last counts."""
+    def walk(path, above):
+        real = path.resolve()
+        if real in above or len(above) > 10:
+            return
+        try:
+            lines = path.read_text().splitlines()
+        except (OSError, UnicodeDecodeError):
+            return
+        for i, line in enumerate(lines):
+            include = re.match(r"^\s*include\s+(.+?)\s*$", line.split("#")[0])
+            if include:
+                yield from walk(resolve_include(path, include.group(1)), above | {real})
+            else:
+                yield path, i, lines
+    return walk(taskrc, frozenset())
+
+
 def is_switch(item):
     """Whether a commented include is a line switched off, rather than a sentence or an
     example in a file's own notes (# include ~/.task/config/this.rc)."""

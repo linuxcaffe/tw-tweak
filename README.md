@@ -368,8 +368,10 @@ your terminal's width, with your unsaved changes in it.
 | `=` | type the column's label |
 | `s` | sort by the column: up, down, not at all. `1▲` is the first sort column, `/` a break between groups |
 | `Enter` | in the settings: edit one; the preview follows as you type a filter or sort |
+| `i` | on a column: its symbols (below) |
 | `n` | on the list: a new report, starting as a copy of this one |
 | `R` | on the list: take your changes out, back to the original (asks first) |
+| `e`, `E` | open the file the report is set in, at the line; `E` the one it replaces |
 | `c` | preview without your current context |
 | `u`, `w`, `r`, `q` | undo, write, reread, quit (asks if something is unsaved) |
 
@@ -382,6 +384,26 @@ same thing, the status bar says your change isn't in effect.
 
 For a narrow column that says whose a task is, give the attribute a symbol
 (`uda.user.indicator=👤`) and add `user.indicator`.
+
+The line at the top says where the report is set (`reports.rc:16 over ~/.taskrc:31`: the first counts, and
+replaces the second) and which theme it shows in, with "its own" if the Themes tab gave it one.
+
+### Symbols
+
+A column with the format `indicator` shows a symbol: `user.indicator`, `tags.indicator`, `depends.indicator`,
+`recur.indicator`, and `start.active`. `i` on such a column, in any format, lists its symbols: for one of your own
+columns (UDAs), one for any value and one for each value your tasks have, with the file and line that sets it.
+
+| Key | |
+|---|---|
+| `Enter` | pick a symbol: type a word (`money`, `phone`) or the symbol itself, arrows move, `Enter` takes it |
+| `x` | no symbol |
+| `a` | a value that no task has yet |
+| `u`, `w`, `Esc` | undo, write, back to the report |
+
+The preview shows the symbol under the cursor. A symbol is changed in the file that sets it, and a new one goes in
+`~/.task/config/indicators.rc`. The picker has only emoji that are one character, two columns wide, since joined ones put a report's
+columns out of line; you can still paste others. Symbols per value need Taskwarrior 2.7: 2.6 shows the one for any value.
 
 ## Contexts
 

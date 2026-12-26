@@ -4,18 +4,22 @@ one, and see the result on your own tasks as you go.
 Changes are kept until w writes them to ~/.task/config/reports.rc, only what differs. The files
 that define the reports (Taskwarrior's own, an app's) are never touched: reports.rc is included
 after them, and taking a report out of it brings the original back.
+
+i on a column is for its symbols (user.indicator): that part is tweak_symbols.
 """
 
 import argparse
 import curses
 import re
 
+from tw_app import config_error
 from tw_tui import (
     CP_DIM, CP_HDR_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER, CP_LINE, CP_SELECTED, CP_TITLE, CP_WARN,
     TASK_DIR, THEMES_RC, Tab, Unavailable, addstr_ansi, ask_key, draw_frame, draw_header,
-    draw_status, get_taskrc, init_colors, line_edit, pad, put, rc_path, reset_ansi_pairs, scroll_to,
-    task_lines, ui_mode)
-from tweak_hooks import load_includes, rewrite
+    draw_status, get_taskrc, init_colors, line_edit, pad, put, rc_path, reset_ansi_pairs, run_editor,
+    scroll_to, task_lines, ui_mode)
+from tweak_hooks import load_includes, rc_lines, rewrite
+from tweak_symbols import SymbolPage, Symbols
 from tweak_themes import _preview_cache, get_active_theme, get_preview, get_report_theme_path
 
 REPORTS_RC = TASK_DIR / "config" / "reports.rc"
@@ -247,15 +251,30 @@ def own_reports(text):
     return {m.group(1) for m in map(_LINE_RE.match, text.splitlines()) if m and m.group(2) in FIELDS}
 
 
-def include_change(taskrc):
-    """{file: text} that makes taskrc read reports.rc, {} when a line is there already (on, or
+def find_reports(taskrc):
+    """{report: [(file, line number)]}: the files that set it, the one that counts most first, at the
+    line for its columns if there is one."""
+    found = {}
+    for path, i, lines in rc_lines(taskrc):
+        m = _LINE_RE.match(lines[i].split("#")[0])
+        if m and m.group(2) in FIELDS:
+            files = found.setdefault(m.group(1), {})
+            at = i if m.group(2) == "columns" or path not in files else files[path]
+            files.pop(path, None)               # to the end: read last
+            files[path] = at
+    return {name: list(files.items())[::-1] for name, files in found.items()}
+
+
+def include_change(taskrc, target=None):
+    """{file: text} that makes taskrc read target, reports.rc if not given; {} when a line is there already (on, or
     switched off in the Hooks tab, which is left alone). It goes at the end of included.rc, or
     into .taskrc, before local.rc: this station's own settings keep the last word."""
+    target = target or REPORTS_RC
     found = [i for _, items in load_includes(taskrc) for i in items]
-    if any(i.target.resolve() == REPORTS_RC.resolve() for i in found):
+    if any(i.target.resolve() == target.resolve() for i in found):
         return {}
-    line = f"include {rc_path(REPORTS_RC)}\n"
-    included = REPORTS_RC.parent / "included.rc"
+    line = f"include {rc_path(target)}\n"
+    included = target.parent / "included.rc"
     if any(i.on and i.target.resolve() == included.resolve() for i in found) and included.exists():
         text = included.read_text()
         return {included: text + ("" if text.endswith("\n") or not text else "\n") + line}
@@ -282,7 +301,9 @@ class ReportsScreen(Tab):
     def __init__(self, scr, taskrc, name=None):
         self.scr, self.taskrc = scr, taskrc
         self.known = Known()
-        self.pending = {}                       # name → Report, not written yet
+        self.unsaved = {}                       # name → Report, not written yet
+        self.symbols = Symbols(taskrc, REPORTS_RC.parent / "indicators.rc")
+        self.page = None                        # a column's symbols, in place of the panels
         self.no_context = False                 # c: preview every context's tasks
         self.undo = {}                          # name → [settings before each change]
         self.focus = "columns" if name else "reports"
@@ -295,13 +316,20 @@ class ReportsScreen(Tab):
 
     # ── state ──
 
+    @property
+    def pending(self):
+        """What w would write."""
+        return {**self.unsaved, **({"symbols": self.symbols} if self.symbols.changes else {})}
+
     def reload(self, name=None):
         name = name or self.name
         self.known.reload()
         _preview_cache.clear()
         self.saved_text = REPORTS_RC.read_text() if REPORTS_RC.exists() else ""
         self.own = own_reports(self.saved_text)
-        self.names = sorted(set(self.known.reports) | set(self.pending))
+        self.files = find_reports(self.taskrc)
+        self.symbols.read()
+        self.names = sorted(set(self.known.reports) | set(self.unsaved))
         self.select(name)
         self.shown = None
 
@@ -312,7 +340,7 @@ class ReportsScreen(Tab):
 
     def open_report(self):
         name = self.name
-        self.report = self.pending.get(name) or Report(self.known.reports.get(name, {}), self.known)
+        self.report = self.unsaved.get(name) or Report(self.known.reports.get(name, {}), self.known)
         self.at["columns"] = max(0, min(self.at["columns"], len(self.report.columns) - 1))
 
     @property
@@ -330,9 +358,9 @@ class ReportsScreen(Tab):
     def note_pending(self):
         base = self.known.reports.get(self.name, {})
         if changed_fields(self.report.settings(), base):
-            self.pending[self.name] = self.report
+            self.unsaved[self.name] = self.report
         else:
-            self.pending.pop(self.name, None)
+            self.unsaved.pop(self.name, None)
 
     def undo_last(self):
         stack = self.undo.get(self.name)
@@ -343,7 +371,7 @@ class ReportsScreen(Tab):
         if self.name in self.known.reports:
             self.note_pending()
         else:
-            self.pending[self.name] = self.report
+            self.unsaved[self.name] = self.report
         self.at["columns"] = max(0, min(self.at["columns"], len(self.report.columns) - 1))
 
     # ── preview ──
@@ -355,7 +383,7 @@ class ReportsScreen(Tab):
 
     def overrides(self, report=None):
         settings = (report or self.report).settings()
-        return [*SAFE, *(["rc.context=none"] if self.no_context else []), *(f"rc.report.{self.preview_name}.{f}={v}" for f, v in settings.items()
+        return [*SAFE, *self.symbols.overrides(), *(["rc.context=none"] if self.no_context else []), *(f"rc.report.{self.preview_name}.{f}={v}" for f, v in settings.items()
                          if f != "context" or v)]
 
     def preview_key(self):
@@ -368,9 +396,14 @@ class ReportsScreen(Tab):
     def idle_due(self):
         return self.shown != self.preview_key()
 
+    def theme(self):
+        """(the theme this report shows in, whether it is the report's own)."""
+        own = get_report_theme_path(THEMES_RC, self.name)
+        return own or get_active_theme(THEMES_RC, self.taskrc), bool(own)
+
     def idle(self, report=None):
         cols, rows = self.preview_size()
-        theme = get_report_theme_path(THEMES_RC, self.name) or get_active_theme(THEMES_RC, self.taskrc)
+        theme, _ = self.theme()
         if (report or self.report).columns:
             self.lines = get_preview(self.taskrc, theme or "/dev/null", self.preview_name, cols, rows=rows,
                                      overrides=self.overrides(report))
@@ -407,12 +440,14 @@ class ReportsScreen(Tab):
 
     def header(self):
         dim, hdr = curses.color_pair(CP_HDR_DIM), curses.color_pair(CP_HEADER)
-        where = "changed in reports.rc" if self.name in self.own else "as its own file has it"
-        if self.name not in self.known.reports:
-            where = "new"
+        where = "new" if self.name not in self.known.reports else \
+            " over ".join(f"{rc_path(path)}:{i + 1}" for path, i in self.files.get(self.name, [])[:2]) \
+            or "built into Taskwarrior"
+        theme, own = self.theme()
         line = [(" report ", dim), (f" {self.name} ", curses.color_pair(CP_HDR_HL) | curses.A_BOLD),
-                (f"  {where}", dim)]
-        if self.pending.get(self.name):
+                (f"  {where}  ", dim), (" theme ", dim), (theme.stem if theme else "none", hdr),
+                (" (its own)" if own else "", dim)]
+        if self.name in self.unsaved or self.symbols.changes:
             line.append(("  ✱ not written yet", curses.color_pair(CP_HDR_WARN) | curses.A_BOLD))
         line.append((f"   {self.report.text['description']}", hdr))
         return [*self.tabs, line]
@@ -430,11 +465,16 @@ class ReportsScreen(Tab):
                   (LEFT_W + 1, f"Columns · {len(self.report.columns)}", self.focus == "columns")]
         if wide:
             panels.append((right_x, "Settings", self.focus == "settings"))
+        if self.page:
+            panels = [(0, self.page.title, True)]
         draw_frame(self.scr, self.top, panels, split)
         rows = split - self.top - 1
-        self.draw_reports(rows)
-        self.draw_columns(LEFT_W + 1, (right_x if wide else w) - LEFT_W - 3, rows)
-        if wide:
+        if self.page:
+            self.page.draw(self.top + 1, rows, w - 1)
+        else:
+            self.draw_reports(rows)
+            self.draw_columns(LEFT_W + 1, (right_x if wide else w) - LEFT_W - 3, rows)
+        if wide and not self.page:
             self.draw_settings(right_x + 1, w - right_x - 2, rows)
         put(self.scr, split, 0, "─" * (w - 1), curses.color_pair(CP_LINE))
         for x, _, _ in panels[1:]:
@@ -455,7 +495,7 @@ class ReportsScreen(Tab):
     def draw_reports(self, rows):
         top = self.scroll["reports"] = scroll_to(self.at["reports"], self.scroll["reports"], rows)
         for y, name in enumerate(self.names[top:top + rows]):
-            mark = "✱" if name in self.pending else "●" if name in self.own else " "
+            mark = "✱" if name in self.unsaved else "●" if name in self.own else " "
             put(self.scr, self.top + 1 + y, 0, pad(f" {mark} {name}", LEFT_W - 1), self.row_attr("reports", top + y))
 
     def draw_columns(self, x, w, rows):
@@ -483,8 +523,10 @@ class ReportsScreen(Tab):
                 value, y = value[w - 2:], y + 1
 
     def keys(self):
-        here = {"reports": "n new from this  R back to the original",
-                "columns": "←→ format  = label  a add  x remove  J/K move  s sort",
+        if self.page:
+            return self.page.keys()
+        here = {"reports": "n new from this  R back to the original  e its file",
+                "columns": "←→ format  = label  a add  x remove  J/K move  s sort  i symbols",
                 "settings": "Enter edit"}[self.focus]
         return f"{here}  Tab panel  [ ] report  c context  u undo  w write  r reread  q quit"
 
@@ -523,6 +565,34 @@ class ReportsScreen(Tab):
         i = self.at["columns"] + 1 if self.report.columns else 0
         self.change(lambda: self.report.insert(i, text))
         self.at["columns"] = i
+        key = self.symbols.key(name) if fmt == "indicator" else None
+        if key and not self.symbols.get(key) and not any(map(self.symbols.get, self.keys_of(name))):
+            self.message = f"{name} has no symbol yet: i picks one"
+
+    def keys_of(self, name):
+        return [self.symbols.key(name, value) for value in self.symbols.values(name)]
+
+    def open_symbols(self):
+        name = self.report.columns[self.at["columns"]].split(".")[0]
+        if self.symbols.key(name):
+            self.page = SymbolPage(self, name)
+        else:
+            self.message = f"{name} has no symbol: start, tags, depends, recur and your own columns (UDAs) do"
+
+    def open_file(self, which):
+        files = self.files.get(self.name, [])
+        if len(files) <= which:
+            self.message = f"{self.name} is set in one file: e opens it" if files else \
+                f"{self.name} is built into Taskwarrior: no file to open" if self.name in self.known.reports else \
+                f"{self.name} isn't written yet"
+            return
+        path, line = files[which]
+        editor, error = run_editor(self.scr, path, line + 1)
+        self.enter()
+        self.reload()
+        broken = config_error()
+        self.message = error or (f"Taskwarrior can't read its config now: {broken}" if broken else
+                                 f"back from {editor}: {rc_path(path)} reread")
 
     def edit_label(self):
         i = self.at["columns"]
@@ -561,7 +631,7 @@ class ReportsScreen(Tab):
             self.message = f"task already has a report or command called {name}"
         else:
             settings = dict(self.report.settings(), description=f"{self.name}, changed")
-            self.pending[name] = Report(settings, self.known)
+            self.unsaved[name] = Report(settings, self.known)
             self.names = sorted([*self.names, name])
             self.select(name)
             self.focus = "columns"
@@ -570,14 +640,14 @@ class ReportsScreen(Tab):
     def revert(self):
         """Take the report out of reports.rc: its own definition counts again."""
         name = self.name
-        if name not in self.own and name not in self.pending:
+        if name not in self.own and name not in self.unsaved:
             self.message = f"{name} is as its own file has it"
             return
         key = ask_key(self.scr, f"  take your changes to {name} out"
                                 f"{' of reports.rc' if name in self.own else ''}?   y yes · any other key no")
         if key != ord("y"):
             return
-        self.pending.pop(name, None)
+        self.unsaved.pop(name, None)
         self.undo.pop(name, None)
         if name in self.own:
             rewrite({REPORTS_RC: drop_report(REPORTS_RC.read_text(), name)})
@@ -588,13 +658,22 @@ class ReportsScreen(Tab):
         if not self.pending:
             self.message = "nothing to write"
             return
-        empty = [n for n, r in self.pending.items() if not r.columns]
+        empty = [n for n, r in self.unsaved.items() if not r.columns]
         if empty:
             self.message = f"not written: {', '.join(empty)} has no columns"
             return
+        try:
+            symbols = self.write_symbols() if self.symbols.changes else ""
+        except OSError as e:
+            self.message = f"not written: {e}"
+            return
+        if not self.unsaved:
+            self.reload()
+            self.message = symbols
+            return
         text = REPORTS_RC.read_text() if REPORTS_RC.exists() else HEADER
         wanted = {}
-        for name, report in self.pending.items():
+        for name, report in self.unsaved.items():
             wanted[name] = changed_fields(report.settings(), self.known.reports.get(name, {}))
             if name not in self.known.reports:
                 wanted[name] = {f: v for f, v in wanted[name].items() if v}
@@ -604,8 +683,21 @@ class ReportsScreen(Tab):
         except OSError as e:
             self.message = f"not written: {e}"
             return
-        self.pending, self.undo = {}, {}
+        self.unsaved, self.undo = {}, {}
         self.reload()
+        self.lost_reports(wanted)
+        if "not in effect" in symbols:
+            self.message = symbols
+
+    def write_symbols(self):
+        """Write the symbols; what to say about it."""
+        lost = self.symbols.write(lambda path: include_change(self.taskrc, path))
+        if self.page:
+            self.page.reload()
+        return "symbols written" if not lost else \
+            f"written, but not in effect: {', '.join(lost)}: a later file sets it, or indicators.rc isn't included"
+
+    def lost_reports(self, wanted):
         lost = [name for name, fields in wanted.items()
                 if any(self.known.reports.get(name, {}).get(f, "") != v for f, v in fields.items())]
         self.message = f"written to {rc_path(REPORTS_RC)}" if not lost else \
@@ -619,7 +711,7 @@ class ReportsScreen(Tab):
         if key == ord("w"):
             self.write()
         elif key == ord("d"):
-            self.pending = {}
+            self.unsaved, self.symbols.changes, self.symbols.undo = {}, {}, []
         return not self.pending
 
     # ── keys ──
@@ -634,6 +726,10 @@ class ReportsScreen(Tab):
 
     def handle(self, key):
         self.message = ""
+        if self.page and key not in map(ord, "qwrc"):
+            if self.page.handle(key) is False:
+                self.page = None
+            return True
         columns = self.focus == "columns" and bool(self.report.columns)
         i = self.at["columns"]
         if key in (ord("q"), 27):
@@ -669,6 +765,10 @@ class ReportsScreen(Tab):
             self.change(lambda: self.report.cycle_sort(i))
         elif columns and key in (ord("="), *ENTER):
             self.edit_label()
+        elif columns and key == ord("i"):
+            self.open_symbols()
+        elif key in (ord("e"), ord("E")):
+            self.open_file(int(key == ord("E")))
         elif self.focus == "columns" and key == ord("a"):
             self.add_column()
         elif self.focus == "settings" and key in (ord("="), *ENTER):

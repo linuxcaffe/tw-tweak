@@ -18,7 +18,7 @@ from tw_tui import (
     CP_WARN, TASK_DIR, THEMES_RC, Tab, Unavailable, addstr_ansi, ask_key, cells, clip, draw_frame,
     draw_header, draw_status, get_taskrc, init_colors, line_edit, pad, put, rc_path, reset_ansi_pairs,
     run_editor, scroll_to, task_lines, ui_mode)
-from tweak_hooks import resolve_include, rewrite
+from tweak_hooks import rc_lines, resolve_include, rewrite
 from tweak_themes import _preview_cache, get_active_theme, get_preview
 
 SAFE = ("rc.gc=off", "rc.recurrence=no")        # looking changes nothing in the data
@@ -50,23 +50,10 @@ def is_set(name):
 def find_lines(taskrc):
     """{name: [Line]} in the order task reads them, so the last of a kind counts."""
     found = {}
-
-    def walk(path, above):
-        real = path.resolve()
-        if real in above or len(above) > 10:
-            return
-        try:
-            lines = path.read_text().splitlines()
-        except (OSError, UnicodeDecodeError):
-            return
-        for i, line in enumerate(lines):
-            text = line.split("#")[0]
-            include, m = _INC_RE.match(text), _KEY_RE.match(text)
-            if include:
-                walk(resolve_include(path, include.group(1)), above | {real})
-            elif m and not is_set(m.group(1)):
-                found.setdefault(m.group(1), []).append(Line(path, i, m.group(2) or "", kept_by_hook(lines, i)))
-    walk(taskrc, frozenset())
+    for path, i, lines in rc_lines(taskrc):
+        m = _KEY_RE.match(lines[i].split("#")[0])
+        if m and not is_set(m.group(1)):
+            found.setdefault(m.group(1), []).append(Line(path, i, m.group(2) or "", kept_by_hook(lines, i)))
     return found
 
 
