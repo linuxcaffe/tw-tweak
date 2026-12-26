@@ -348,9 +348,14 @@ class ReportsScreen(Tab):
 
     # ── preview ──
 
+    @property
+    def preview_name(self):
+        """With a - in the name, task takes rc.report.<name>… on its command line for filter text."""
+        return "tweakpreview" if "-" in self.name else self.name
+
     def overrides(self, report=None):
         settings = (report or self.report).settings()
-        return [*SAFE, *(["rc.context=none"] if self.no_context else []), *(f"rc.report.{self.name}.{f}={v}" for f, v in settings.items()
+        return [*SAFE, *(["rc.context=none"] if self.no_context else []), *(f"rc.report.{self.preview_name}.{f}={v}" for f, v in settings.items()
                          if f != "context" or v)]
 
     def preview_key(self):
@@ -367,7 +372,7 @@ class ReportsScreen(Tab):
         cols, rows = self.preview_size()
         theme = get_report_theme_path(THEMES_RC, self.name) or get_active_theme(THEMES_RC, self.taskrc)
         if (report or self.report).columns:
-            self.lines = get_preview(self.taskrc, theme or "/dev/null", self.name, cols, rows=rows,
+            self.lines = get_preview(self.taskrc, theme or "/dev/null", self.preview_name, cols, rows=rows,
                                      overrides=self.overrides(report))
             if not "".join(self.lines).strip():
                 self.lines = ["", "  no tasks match" + self.context_note(report or self.report)]

@@ -66,6 +66,15 @@ def test_only_what_changed_is_written(home):
     assert lines == ["report.mylist.sort=urgency-"]
 
 
+def test_a_report_with_a_dash_in_its_name_is_previewed(home):
+    with (home / ".taskrc").open("a") as f:
+        f.write(LIST.replace("mylist", "my-list"))
+    s = screen("my-list")
+    press(s, "x")
+    s.idle()
+    assert any("wash up" in line for line in s.lines) and not any("ID" in line for line in s.lines), s.lines
+
+
 def test_the_preview_is_of_the_unsaved_report_and_writes_nothing(home):
     s = screen()
     press(s, "x")

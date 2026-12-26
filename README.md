@@ -9,6 +9,8 @@ Adjust Taskwarrior from the terminal: one app, a tab for each subject.
   page for any installed app: its info, readme, code and config, all in one place
 - **Reports**: change a report's columns, formats, labels, sort and filter, or make a new one, with a
   live preview on your own tasks
+- **Contexts**: make and change contexts, see which file each is defined in and which tasks it
+  shows, and switch them on and off, several at once with `tw`
 
 It replaces `urgency-tweaker`, `theme-select` and `hook-ctrl`.
 Requires Taskwarrior 2.6.x and Python 3.8+.
@@ -22,12 +24,13 @@ tw-tweak themes list          # start at the theme tw shows the list report in
 tw-tweak themes -l            # list the themes, numbered
 tw-tweak themes 3 next        # run 'task next' once with theme 3
 tw-tweak reports list         # change the list report
+tw-tweak contexts home        # change the context home
 tw-tweak hooks                # hooks, scripts and includes; --dir PATH for another hooks folder
 ```
 
 From `tw`, all of these work as `tw tweak …`: `tw tweak`, `tw tweak hooks`, `tw tweak themes list`.
 
-`1` to `4` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
+`1` to `5` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
 about anything unsaved in any tab (on an app page, `Esc` goes back to the lists). `tweak-urgency`, `tweak-themes`, `tweak-hooks`
 and `tweak-reports` open one tab: they are for the `tw` keywords (`tw urgency`, `tw theme`, `tw hooks`, `tw report`) to run.
 
@@ -332,6 +335,40 @@ same thing, the status bar says your change isn't in effect.
 
 For a narrow column that says whose a task is, give the attribute a symbol
 (`uda.user.indicator=👤`) and add `user.indicator`.
+
+## Contexts
+
+On the left your contexts, each with the number of pending tasks it shows and the file it is defined
+in: `●` is on, `✱` not written yet, `✗` to be removed; `!` for a number is a filter task can't use. On
+the right the selected one's filter, its defaults, and where it is defined: file, line and app. Below,
+`next` as it looks in that context.
+
+| Key | |
+|---|---|
+| `Space` | switch the context on or off, beside the ones already on |
+| `Enter` | go to its filter and defaults; there, edit the one the cursor is on |
+| `n` | new context: a name, then a filter |
+| `x` | remove it (`w` does it, `u` keeps it) |
+| `e` | open the file that defines it in `$VISUAL` or `$EDITOR`, at the line |
+| `u`, `w` | undo, write |
+| `Tab` | the other panel |
+| `r`, `q` | reread, quit |
+
+While you type a filter the preview follows, and Tab completes attributes, projects and tags. A filter
+Taskwarrior can't use isn't accepted: it would break every report while the context is on.
+
+**Defaults** are what a task added in the context gets (`context.home.write=project:home`). For a
+simple filter, `Enter` suggests them. Only `attribute:value` and `+tag` are accepted: Taskwarrior would
+put any other word in every new task's description.
+
+**Where changes go:** each to the file that defines the context, on its own line; a new context goes
+to `.taskrc`. A `⚙` marks a context that a hook keeps, as the comment above it in its file says
+(need-priority's `need`, tod's `tod`). Its filter is only shown, since the hook would write over yours:
+change the app's settings, in the file `e` opens. Defaults you give such a context go to `.taskrc`.
+
+**Several at once** are `tw`'s sets (`tw @+ home`, `tw @- home`), which `Space` runs; a task then has to
+match all of them. The context `tw` makes for the set isn't in the list. Write a change to one that is
+in the set, and the set is rebuilt. Without `tw`, `Space` switches from one context to another.
 
 ## Tests
 

@@ -52,7 +52,7 @@ def tui(box):
         drain(0.4)
         for key in keys:
             os.write(fd, key)
-            drain(0.4 if key in (b"1", b"2", b"3", b"4") else 0.08)
+            drain(0.4 if key in (b"1", b"2", b"3", b"4", b"5") else 0.08)
         drain(0.5)
         for _ in range(50):
             done, status = os.waitpid(pid, os.WNOHANG)
