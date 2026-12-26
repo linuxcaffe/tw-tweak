@@ -25,6 +25,8 @@ tw-tweak reports list         # change the list report
 tw-tweak hooks                # hooks, scripts and includes; --dir PATH for another hooks folder
 ```
 
+From `tw`, all of these work as `tw tweak …`: `tw tweak`, `tw tweak hooks`, `tw tweak themes list`.
+
 `1` to `4` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
 about anything unsaved in any tab (on an app page, `Esc` goes back to the lists). `tweak-urgency`, `tweak-themes`, `tweak-hooks`
 and `tweak-reports` open one tab: they are for the `tw` keywords (`tw urgency`, `tw theme`, `tw hooks`, `tw report`) to run.
@@ -37,8 +39,9 @@ With [awesome-taskwarrior](https://github.com/linuxcaffe/awesome-taskwarrior)'s 
 tw -I tw-tweak
 ```
 
-It also gives `tw` the keywords `tw urgency`, `tw theme`, `tw hooks` and `tw report`. (`tw reports` is still
-Taskwarrior's own list of reports.) Without `tw`, run `tw-tweak` from a clone.
+It also gives `tw` the keyword `tw tweak`, and one for each tab: `tw urgency`, `tw theme`, `tw hooks` and `tw report`.
+(`tw reports` is still Taskwarrior's own list of reports. To find tasks with such a word in them, put the report first:
+`tw list tweak`.) Without `tw`, run `tw-tweak` from a clone.
 
 **Coming from `urgency-tweaker`, `theme-select` or `hook-ctrl`?** Install tw-tweak first, then remove them
 (`tw -r urgency-tweaker`, and so on, one at a time). In that order, your `urgency.rc`, `themes.rc` and per-report
