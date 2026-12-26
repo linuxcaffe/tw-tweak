@@ -22,7 +22,7 @@ from pathlib import Path
 
 from tw_tui import CP_HDR_DIM, CP_HDR_HL, CP_HEADER, Unavailable, run_curses
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 TABS = [("urgency", "Urgency"), ("themes", "Themes"), ("hooks", "Hooks"),
         ("reports", "Reports"), ("contexts", "Contexts")]                     # module tweak_<name>, title

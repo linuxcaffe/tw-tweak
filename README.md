@@ -4,7 +4,7 @@ Adjust Taskwarrior from the terminal: one app, a tab for each subject.
 
 - **Urgency**: see every urgency coefficient and set it, for a project, tag, keyword or UDA value
 - **Themes**: preview color themes on your own reports, edit colors and rule precedence, and give a
-  report a theme of its own
+  report a theme of its own; clog's color rules too, when clog is installed
 - **Hooks**: switch hooks, scripts and rc includes on and off, see which belong together, and open a
   page for any installed app: its info, readme, code and config, all in one place
 - **Reports**: change a report's columns, formats, labels, sort and filter, or make a new one, with a
@@ -130,6 +130,7 @@ flips it, which is jarring on purpose: a light theme can only be judged on a lig
 | `[` `]` | Previous / next report |
 | `l` | Show / hide the colors panel |
 | `c` | clog on / off in the preview |
+| `a` | New clog rule (see below) |
 | `e` | Open the theme file in `$EDITOR` (a system theme is copied to `~/.task/themes` first) |
 | `r` | Refresh (clears caches, rereads themes.rc) |
 | `q`, `Esc` | Quit (asks first if a precedence is unsaved) |
@@ -180,6 +181,28 @@ In the colors panel, move to a color and press `Enter`:
 **System themes are read-only.** The first write to one (a color or a precedence) copies it to
 `~/.task/themes/` first, which then takes its place in the list (and in `themes.rc`, if it was the
 applied theme).
+
+### clog's rules
+
+With [clog](https://github.com/linuxcaffe/clog) installed (`tw -I clog`), its rules for the report you're
+previewing are the last part of the colors panel, since they are painted on top of the theme's colors. They
+belong to no theme: they stay when you switch. First the rules for every report, then those of the report's own
+section. Among them the last one wins, the other way round from precedence.
+
+| Key | On a clog rule |
+|---|---|
+| `Enter` | its color, in the color picker |
+| `=` | its pattern: plain text, or `/regex/`; the preview follows as you type |
+| `m` | color the match, color the whole line, or hide the line |
+| `Space` | off, or on (`#` in front of it) |
+| `s` | for every report, or only this one |
+| `Shift-↑` `Shift-↓` (or `K` `J`) | move it, within its section |
+| `a`, `x` | add a rule (from anywhere in the tab), remove this one |
+| `e`, `E` | open `clog.rules` at the rule |
+| `w`, `u` | write `~/.task/config/clog.rules`, undo the last change |
+
+Comments and everything else in the file stay as they are. A pattern or color clog can't read isn't accepted. Which
+reports get clog's colors is set in `clog.rc`; where it is off for a report, the panel says so.
 
 ### themes.rc
 

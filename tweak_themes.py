@@ -10,11 +10,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+import tweak_clog
 from tw_tui import (
     CP_ACTIVE, CP_BASE, CP_DIM, CP_GRABBED, CP_HDR_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER,
     CP_LINE, CP_SELECTED, CP_STATUS, CP_TITLE, CP_WARN, THEMES_RC, UI, Tab, Unavailable,
     _clean_pty, _run_in_pty, addstr_ansi, ask_key, draw_frame, draw_header, draw_status,
-    get_taskrc, init_colors, line_edit, put, raw_line, rc_path, reset_ansi_pairs, run_editor,
+    get_taskrc, init_colors, line_edit, pad, put, raw_line, rc_path, reset_ansi_pairs, run_editor,
     scroll_to, ui_mode_for, wrap_segments, write_raw)
 
 THEME_SEARCH_PATHS = [
@@ -30,7 +31,8 @@ NAME_W   = 20   # colors panel: name column (without the "color." prefix)
 MIN_PREVIEW_W = 36
 
 USER_THEMES = Path.home() / '.task' / 'themes'
-TW_CLOG     = Path.home() / '.task' / 'scripts' / 'tw-clog'
+TASK_DIR    = Path.home() / '.task'
+TW_CLOG     = TASK_DIR / 'scripts' / 'tw-clog'
 
 _preview_cache = {}   # (str(theme_path), report, width, …) → [lines]
 
@@ -229,16 +231,17 @@ def _make_preview_rc(taskrc, theme_path):
 
 
 def get_preview(taskrc, theme_path, report, cols, rows=40, prec_override=None,
-                clog=False, is_report=True, overrides=()):
+                clog=False, is_report=True, overrides=(), clog_rules=None):
     """Return list of output lines for the given theme/report (cached).
 
     prec_override: if set, passed as rc.rule.precedence.color= so a reorder shows
-    without writing the file. clog: run the output through tw-clog, as tw would.
+    without writing the file. clog: run the output through tw-clog, as tw would,
+    with clog_rules (unsaved ones) instead of the file's.
     is_report: a report takes limit:page (task sizes it to the pty); a view like
     calendar takes no filter. overrides: more rc.<name>=<value> arguments, such as a
     report's unsaved settings.
     """
-    key = (str(theme_path), report, cols, rows, prec_override or '', clog, tuple(overrides))
+    key = (str(theme_path), report, cols, rows, prec_override or '', clog, tuple(overrides), clog_rules)
     if key in _preview_cache:
         return _preview_cache[key]
 
@@ -261,8 +264,7 @@ def get_preview(taskrc, theme_path, report, cols, rows=40, prec_override=None,
             import json
             cenv = dict(os.environ, TW_REPORT=report, TW_TASK_ARGS=json.dumps([report]))
             try:
-                text = subprocess.run([str(TW_CLOG)], input=text, capture_output=True,
-                                      text=True, env=cenv, timeout=5).stdout or text
+                text = tweak_clog.paint(TW_CLOG, TASK_DIR, text, clog_rules, cenv) or text
             except Exception:
                 pass
         lines = text.splitlines()
@@ -736,7 +738,8 @@ class App(Tab):
         self.focus      = 'themes'            # or 'colors'
         self.show_colors = True
         self.clog       = tw_clog_available()
-        self.pending    = {}                  # str(theme path) → [precedence tokens], unsaved
+        self.clogs = tweak_clog.Rules(TASK_DIR)   # clog.rules, unsaved changes and all
+        self.unsaved    = {}                  # str(theme path) → [precedence tokens], unsaved
         self.cursor     = 0
         self.scroll     = 0
         self.crow       = 1                   # colors panel cursor (row index)
@@ -749,6 +752,10 @@ class App(Tab):
         self.follow_report()
 
     # ── state ──────────────────────────────────────────────────────────────────
+
+    @property
+    def pending(self):
+        return [*self.unsaved, *(['clog.rules'] if self.clogs.changed else [])]
 
     def theme(self):
         return self.themes[self.cursor]
@@ -785,23 +792,48 @@ class App(Tab):
         return [t.strip() for t in prec.split(',') if t.strip()]
 
     def tokens(self):
-        return self.pending.get(str(self.theme()), self.saved_tokens())
+        return self.unsaved.get(str(self.theme()), self.saved_tokens())
 
     def set_tokens(self, tokens):
         key = str(self.theme())
         if tokens == self.saved_tokens():
-            self.pending.pop(key, None)
+            self.unsaved.pop(key, None)
         else:
-            self.pending[key] = tokens
+            self.unsaved[key] = tokens
 
     def entries(self):
         return get_color_entries(self.taskrc, self.theme())
 
     def rows(self):
-        return build_color_rows(self.entries(), self.tokens())
+        return build_color_rows(self.entries(), self.tokens()) + self.clog_rows()
+
+    def clog_rows(self):
+        """clog's rules for this report, below the theme's colors as they go on top of them:
+        ('clog', None, Rule, True), and ('noclog', None, text, True) when there are none."""
+        if not tw_clog_available():
+            return []
+        sections, where = tweak_clog.report_sections(TASK_DIR, self.report)
+        if sections is None:
+            return [('section', None, f'clog: off for {self.report} ({where})', False)]
+        rows, rules = [('section', None, 'clog, on top of any theme', False)], self.clogs.rules()
+        for section in dict.fromkeys(sections):
+            mine = [r for r in rules if r.section == section]
+            if mine and section != 'default':
+                rows.append(('section', None, f'clog: only {section}', False))
+            rows += [('clog', None, r, True) for r in mine]
+        if not any(r[0] == 'clog' for r in rows):
+            rows.append(('noclog', None, 'no rules: a adds one', True))
+        rows += [('section', None, f'clog also reads {name}', False) for name in self.clogs.includes()]
+        return rows
+
+    def clog_rule(self):
+        """The clog rule under the cursor in the colors panel, or None."""
+        rows = self.rows()
+        row = rows[min(self.crow, len(rows) - 1)]
+        return row[2] if self.focus == 'colors' and row[0] == 'clog' else None
 
     def prec_override(self):
-        toks = self.pending.get(str(self.theme()))
+        toks = self.unsaved.get(str(self.theme()))
         return ','.join(toks) if toks is not None else None
 
     def clear_caches(self):
@@ -862,8 +894,10 @@ class App(Tab):
             segs.append((t, attr))
             if i < len(toks) - 1:
                 segs.append((',', D))
-        if str(theme) in self.pending:
+        if str(theme) in self.unsaved:
             segs.append(('  ✱ unsaved: w write, u undo', WN | B))
+        if self.clogs.changed:
+            segs.append(('  ✱ clog.rules unsaved', WN | B))
         lines += wrap_segments(segs, w - 1, indent=len(segs[0][0]))[:3]
 
         # 4: the report themes, this report's first; ✗ a theme not found, ? a name task doesn't know
@@ -938,7 +972,7 @@ class App(Tab):
             y = body_y + i - self.scroll
             d = '●' if self.is_default(path) else ' '
             r = '◆' if self.bound.get(self.report) == path.stem else ' '
-            p = '✱' if str(path) in self.pending else ' '
+            p = '✱' if str(path) in self.unsaved else ' '
             label = f'{d}{r}{p}{path.stem}'
             note = ','.join(sorted(users.get(path.stem, [])))
             room = LEFT_W - len(label) - 2
@@ -966,7 +1000,8 @@ class App(Tab):
     def preview_lines(self, L):
         return get_preview(self.taskrc, self.theme(), self.report, L['prev_w'] - 1,
                            rows=L['body_h'], prec_override=self.prec_override(),
-                           clog=self.clog, is_report=self.report not in self.views)
+                           clog=self.clog, is_report=self.report not in self.views,
+                           clog_rules=self.clogs.text if self.clogs.changed else None)
 
     def draw_preview(self, L):
         for i, line in enumerate(self.preview_lines(L)[:L['body_h']]):
@@ -1013,6 +1048,12 @@ class App(Tab):
                 put(scr, y, nx, row[2].ljust(NAME_W)[:NAME_W], dim)
                 put(scr, y, nx + NAME_W + 1, 'matches no color', warn, W - NAME_W - 5)
                 continue
+            if kind == 'noclog':
+                put(scr, y, nx, row[2], dim, W - 4)
+                continue
+            if kind == 'clog':
+                self.draw_clog_rule(row[2], y, x0, W)
+                continue
             name = row[2]
             prefix, value = entries.get(name, ('', ''))
             short = name[len('color.'):]
@@ -1028,15 +1069,32 @@ class App(Tab):
             else:
                 put(scr, y, vx, value, dim, vw)
 
+    def draw_clog_rule(self, rule, y, x0, W):
+        """● or ○, the pattern in its color, the color, and what it does when not just the match."""
+        scr, dim, nx = self.scr, curses.color_pair(CP_DIM), x0 + 4
+        put(scr, y, x0 + 2, '●' if rule.on else '○', curses.color_pair(CP_ACTIVE) if rule.on else dim)
+        text = pad(rule.pattern, NAME_W)
+        sample, _ = color_sample(rule.color) if rule.on and rule.color else ('', '')
+        prefix = re.match(r'(?:\x1b\[[0-9;]*m)*', sample or '').group()
+        if prefix:
+            addstr_ansi(scr, y, nx, prefix + text + '\x1b[0m', NAME_W)
+        else:
+            put(scr, y, nx, text, dim if not rule.on else None)
+        says = ' '.join(t for t in (tweak_clog.SAYS.get(rule.action, 'no action'), rule.color) if t)
+        put(scr, y, nx + NAME_W + 1, says, dim, W - NAME_W - 5)
+
     def draw_status(self, h, w, L):
         if self.message:
             bar = '  ' + self.message
+        elif self.clog_rule() and L['colors']:
+            bar = ('  Enter color  = pattern  m match/line/hide  Space on/off  s every report/this one  '
+                   'a add  x remove  J/K order: the last wins  E in $EDITOR  w write  u undo')
         elif self.focus == 'colors' and L['colors']:
             bar = ('  ↑↓ colors  ⇧↑↓/J K move rank  x drop  p edit precedence  E in $EDITOR  '
                    'Enter edit color  w write  u undo  Tab themes  q quit')
         else:
             bar = (f'  ↑↓ jk themes  Enter default theme  b/B bind/unbind {self.report}  '
-                   f': [ ] report  p precedence  Tab colors  l c e E r  q quit')
+                   f': [ ] report  p precedence  Tab colors  a clog rule  l c e E r  q quit')
         draw_status(self.scr, bar)
 
     # ── colors panel navigation and precedence moves ───────────────────────────
@@ -1059,6 +1117,9 @@ class App(Tab):
     def move_group(self, delta):
         rows = self.rows()
         row = rows[self.crow]
+        if row[0] == 'clog':
+            self.move_clog_rule(rows, delta)
+            return
         toks = list(self.tokens())
         if row[0] in ('member', 'empty'):
             gi, ni = row[1], row[1] + delta
@@ -1081,6 +1142,8 @@ class App(Tab):
             self._goto(lambda r: r[0] in ('member', 'empty') and r[1] == len(toks) - 1)
             self.moved = True
             self.message = f"added {tok} at the bottom of precedence: its color now applies"
+        elif row[0] == 'noclog':
+            self.message = "no clog rule to move: a adds one"
         elif row[0] == 'other':
             self.message = f"{row[2]} colors reports and the interface, not tasks: it has no rank"
         else:
@@ -1098,7 +1161,115 @@ class App(Tab):
             self._goto(lambda r: r[2] == row[2])
         self.message = f"dropped {tok}: its colors no longer apply (u undo)"
 
+    # ── clog's rules ───────────────────────────────────────────────────────────
+
+    def to_clog_rule(self, line_no):
+        self._goto(lambda r: r[0] == 'clog' and r[2].line_no == line_no)
+
+    def move_clog_rule(self, rows, delta):
+        rule, to = rows[self.crow][2], self.crow + delta
+        other = rows[to] if 0 <= to < len(rows) else ('', None, None)
+        if other[0] != 'clog' or other[2].section != rule.section:
+            self.message = f"{rule.pattern} is already {'first' if delta < 0 else 'last'} in {rule.section}"
+            return
+        self.clogs.swap(rule, other[2])
+        self.crow, self.moved = to, True
+        self.message = "later rules go on top of earlier ones"
+
+    def change_clog_rule(self, rule, **changes):
+        why = tweak_clog.problem(rule.line(**changes))
+        if why:
+            self.message = f"not changed: {why}"
+        else:
+            self.clogs.set(rule, **changes)
+            self.to_clog_rule(rule.line_no)
+
+    def color_clog_rule(self, rule):
+        if rule.action in ('suppress', 'blank'):
+            self.message = "this rule has no color: m makes it color the match or the line"
+            return
+        color = color_picker_popup(self.scr, self.taskrc, self.theme(), rule.pattern, rule.color)
+        self.scr.clear()
+        if color is not None and color != rule.color:
+            self.change_clog_rule(rule, color=color)
+
+    def cycle_clog_action(self, rule):
+        actions = ('match', 'line', 'suppress')
+        action = actions[(actions.index(rule.action) + 1) % 3] if rule.action in actions else 'match'
+        self.change_clog_rule(rule, action=action, color=rule.color or 'bold')
+        if not self.message:
+            self.message = {'match': 'colors the text that matches', 'line': 'colors the whole line',
+                            'suppress': "hides the line; task still counts it"}[action]
+
+    def move_clog_section(self, rule):
+        """s: from every report to this one's own section, and back."""
+        sections = list(dict.fromkeys(tweak_clog.report_sections(TASK_DIR, self.report)[0]))
+        section = sections[(sections.index(rule.section) + 1) % len(sections)]
+        self.change_clog_rule(rule, section=section)
+        self.message = self.message or ("for every report" if section == 'default' else f"only for section {section}")
+
+    def ask_pattern(self, prompt, initial, line_for):
+        """A clog pattern typed on the status row, or None; the preview shows line_for(rules, pattern)
+        while typing."""
+        rules, before = self.clogs, (self.clogs.text, list(self.clogs.undo))
+
+        def back():
+            rules.text, rules.undo = before[0], list(before[1])
+
+        def idle(text):
+            back()
+            if text.strip() and not tweak_clog.problem(tweak_clog.new_line('x', tweak_clog.quoted(text), 'red', 'match')):
+                line_for(tweak_clog.quoted(text))
+            self.draw()
+        text = line_edit(self.scr, self.scr.getmaxyx()[0] - 1, prompt, initial, on_idle=idle)
+        back()
+        if not (text or '').strip():
+            self.message = "not changed"
+            return None
+        pattern = tweak_clog.quoted(text)
+        why = tweak_clog.problem(tweak_clog.new_line('x', pattern, 'red', 'match'))
+        if why:
+            self.message = f"not changed: {why}"
+            return None
+        return pattern
+
+    def edit_clog_pattern(self, rule):
+        pattern = self.ask_pattern(' text, or /regex/: ', rule.pattern, lambda p: self.clogs.set(rule, pattern=p))
+        if pattern and pattern != rule.pattern:
+            self.change_clog_rule(rule, pattern=pattern)
+
+    def add_clog_rule(self):
+        if not tw_clog_available():
+            self.message = "clog isn't installed (tw -I clog)"
+            return
+        sections, where = tweak_clog.report_sections(TASK_DIR, self.report)
+        if sections is None:
+            self.message = f"clog is off for {self.report}: {where} says so"
+            return
+        rule = self.clog_rule()
+        section, color = rule.section if rule else 'default', 'bold red'
+
+        def add(pattern):
+            return self.clogs.add(tweak_clog.new_line(section, pattern, color, 'match'), section)
+        pattern = self.ask_pattern(' new clog rule: color this text, or /regex/: ', '', add)
+        if pattern:
+            self.clog = self.show_colors = True
+            self.focus = 'colors'
+            self.to_clog_rule(add(pattern))
+            where = 's for this report only' if section == 'default' else f'only for {section}: s for every report'
+            self.message = f"{pattern} in {color}: Enter for another color, {where}, w writes it"
+
     # ── writes ─────────────────────────────────────────────────────────────────
+
+    def write(self):
+        """w: this theme's precedence and clog's rules, whichever have changed."""
+        clog = self.clogs.changed
+        if str(self.theme()) in self.unsaved or not clog:
+            self.write_precedence()
+        if clog:
+            why = self.clogs.write()
+            self.message = '; '.join(m for m in (self.message, why or "clog.rules written") if m)
+            _preview_cache.clear()
 
     def writable_theme(self):
         """The selected theme as a file we can write: a system theme is copied to ~/.task/themes first."""
@@ -1116,8 +1287,8 @@ class App(Tab):
             return None, f"Read-only: {path}; copy failed: {e}"
         was_active = get_active_theme(self.themes_rc, self.taskrc)
         self.themes[self.cursor] = dest
-        if str(path) in self.pending:
-            self.pending[str(dest)] = self.pending.pop(str(path))
+        if str(path) in self.unsaved:
+            self.unsaved[str(dest)] = self.unsaved.pop(str(path))
         if self.same(was_active, path):
             apply_theme(self.themes_rc, dest, self.themes)
         self.reload()
@@ -1126,24 +1297,27 @@ class App(Tab):
     def write_precedence(self):
         """Write the pending precedence of the selected theme. Returns True if written."""
         key = str(self.theme())
-        if key not in self.pending:
+        if key not in self.unsaved:
             self.message = "precedence unchanged: nothing to write"
             return False
         dest, note = self.writable_theme()
         if dest is None:
             self.message = note
             return False
-        toks = self.pending.pop(str(dest))
+        toks = self.unsaved.pop(str(dest))
         ok, msg = edit_theme_color(dest, 'rule.precedence.color', ','.join(toks))
         if not ok:
-            self.pending[str(dest)] = toks
+            self.unsaved[str(dest)] = toks
         self.clear_caches()
         self.message = note + msg
         return ok
 
     def edit_color(self):
         row = self.rows()[self.crow]
-        if row[0] == 'empty' or row[0] == 'section':
+        if row[0] == 'clog':
+            self.color_clog_rule(row[2])
+            return
+        if row[0] in ('empty', 'section', 'noclog'):
             return
         name = row[2]
         value = self.entries().get(name, ('', ''))[1]
@@ -1199,7 +1373,7 @@ class App(Tab):
         """p: edit rule.precedence.color as a line; the preview follows when typing pauses."""
         h, w = self.scr.getmaxyx()
         key = str(self.theme())
-        before = self.pending.get(key)
+        before = self.unsaved.get(key)
         parse = lambda text: [t.strip() for t in text.split(',') if t.strip()]
 
         def idle(text):                     # the preview and colors follow as you type
@@ -1211,9 +1385,9 @@ class App(Tab):
                          seps=',', on_idle=idle)
         if text is None:
             if before is None:
-                self.pending.pop(key, None)
+                self.unsaved.pop(key, None)
             else:
-                self.pending[key] = before
+                self.unsaved[key] = before
             self.message = "precedence edit cancelled"
             return
         toks = parse(text)
@@ -1226,12 +1400,23 @@ class App(Tab):
             notes.append(f"match no color: {', '.join(empty)}")
         if dead:
             notes.append(f"color no task: {', '.join(dead)}")
-        state = 'unsaved: w write, u undo' if key in self.pending else 'unchanged'
+        state = 'unsaved: w write, u undo' if key in self.unsaved else 'unchanged'
         self.message = f"precedence {state}" + (f"   ({'; '.join(notes)})" if notes else '')
 
     def open_in_editor(self, at_precedence=False):
-        """e: the theme file in $EDITOR; E: the same, at its rule.precedence.color line."""
-        if at_precedence and str(self.theme()) in self.pending:
+        """e: the theme file in $EDITOR; E: the same, at its rule.precedence.color line. On a clog
+        rule both open clog.rules, at the rule."""
+        rule = self.clog_rule()
+        if rule:
+            if self.clogs.changed:
+                self.message = "clog.rules is unsaved: w writes it, u undoes it, then E"
+                return
+            name, error = run_editor(self.scr, self.clogs.path, rule.line_no + 1)
+            self.clogs.reread()
+            self.clear_caches()
+            self.message = error or f"back from {name}"
+            return
+        if at_precedence and str(self.theme()) in self.unsaved:
             self.message = "this theme's precedence is unsaved: w writes it, u undoes it, then E"
             return
         dest, note = self.writable_theme()
@@ -1258,18 +1443,22 @@ class App(Tab):
     def may_quit(self):
         if not self.pending:
             return True
-        names = ', '.join(Path(k).stem for k in self.pending)
-        key = ask_key(self.scr, f"  unsaved precedence: {names}   "
+        names = ', '.join(['precedence of ' + Path(k).stem for k in self.unsaved]
+                          + (['clog.rules'] if self.clogs.changed else []))
+        key = ask_key(self.scr, f"  unsaved: {names}   "
                                 "w write all · d discard · any other key stays")
         if key == ord('d'):
-            self.pending.clear()
+            self.unsaved.clear()
+            self.clogs.reread()
             return True
         if key == ord('w'):
             here = self.cursor
-            for k in list(self.pending):
+            for k in list(self.unsaved):
                 self.cursor = next(i for i, p in enumerate(self.themes) if str(p) == k)
                 self.write_precedence()
             self.cursor = here
+            if self.clogs.changed:
+                self.message = self.clogs.write()
             return not self.pending
         return False
 
@@ -1294,6 +1483,7 @@ class App(Tab):
             self.focus = 'themes'
         colors = self.focus == 'colors'
         page = max(1, L['body_h'] - 1)
+        rule = self.clog_rule()
 
         if key in (ord('q'), ord('Q'), 27):
             return False
@@ -1312,13 +1502,31 @@ class App(Tab):
             else:
                 self.focus = 'colors'
                 self.move_group(-1 if key in KEY_SHIFT_UP else +1)
+        elif rule and key in (ord(' '), ord('x'), curses.KEY_DC, ord('='), ord('m'), ord('s')):
+            if key == ord(' '):
+                self.change_clog_rule(rule, on=not rule.on)
+            elif key == ord('='):
+                self.edit_clog_pattern(rule)
+            elif key == ord('m'):
+                self.cycle_clog_action(rule)
+            elif key == ord('s'):
+                self.move_clog_section(rule)
+            else:
+                self.clogs.remove(rule)
+                self.message = f"{rule.pattern} is out: w writes it, u brings it back"
+        elif key == ord('a'):
+            self.add_clog_rule()
         elif key == ord('x') and colors:
             self.drop_group()
         elif key == ord('u'):
-            if self.pending.pop(str(self.theme()), None) is not None:
+            on_clog = colors and self.rows()[min(self.crow, len(self.rows()) - 1)][0] in ('clog', 'noclog')
+            if self.clogs.undo and (on_clog or str(self.theme()) not in self.unsaved):
+                self.to_clog_rule(self.clogs.undo_last())
+                self.message = "last change to clog's rules undone"
+            elif self.unsaved.pop(str(self.theme()), None) is not None:
                 self.message = "precedence back to the theme file's"
         elif key == ord('w'):
-            self.write_precedence()
+            self.write()
 
         elif key in (curses.KEY_UP, curses.KEY_DOWN, curses.KEY_PPAGE, curses.KEY_NPAGE,
                      ord('g'), ord('G'), curses.KEY_HOME, curses.KEY_END):
@@ -1390,6 +1598,10 @@ class App(Tab):
             self.reload()
             self.reports, self.views, self.known = get_report_names()
             self.message = "refreshed"
+            if self.clogs.changed:
+                self.message += "; your unsaved clog rules are kept"
+            else:
+                self.clogs.reread()
         elif key == curses.KEY_RESIZE:
             self.scr.clear()
         return True
