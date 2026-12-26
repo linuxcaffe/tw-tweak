@@ -19,7 +19,7 @@ import termios
 import unicodedata
 from pathlib import Path
 
-TASK_DIR  = Path.home() / '.task'
+TASK_DIR  = Path(os.environ.get('TW_TASK_DIR', str(Path.home() / '.task')))
 THEMES_RC = TASK_DIR / 'config' / 'themes.rc'
 
 
