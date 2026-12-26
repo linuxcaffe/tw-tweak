@@ -16,7 +16,7 @@ Requires Taskwarrior 2.6.x and Python 3.8+.
 ## Usage
 
 ```bash
-tw-tweak                      # the Urgency tab
+tw-tweak                      # the tab you used last (at first, Urgency)
 tw-tweak urgency projects     # start at a subset: projects, tags, virtual, keywords, or a UDA
 tw-tweak themes list          # start at the theme tw shows the list report in
 tw-tweak themes -l            # list the themes, numbered

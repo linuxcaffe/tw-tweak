@@ -25,6 +25,7 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("TASKRC", str(tmp_path / ".taskrc"))
     monkeypatch.delenv("TASKDATA", raising=False)
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     return tmp_path
 
 

@@ -72,6 +72,25 @@ def test_a_tab_that_cannot_open_says_so(tui, themes, monkeypatch):
         tweak_themes.start([])
 
 
+def test_opens_on_the_tab_used_last(tui, themes):
+    state = themes / ".local/state/tw-tweak/tab"
+    tui([b"2", b"q"])
+    assert state.read_text() == "themes\n"
+    _, out = tui([b"q"])                         # no tab named: Themes again
+    assert "Preview" in out and state.read_text() == "themes\n"
+    tui([b"q"], ["urgency"])                     # a tab named wins, and is the last one now
+    assert state.read_text() == "urgency\n"
+
+
+@pytest.mark.parametrize("last", ["nope", "hooks"])      # unknown; can't open: there is no hooks folder
+def test_a_last_tab_that_cannot_open_gives_urgency(tui, themes, last):
+    state = themes / ".local/state/tw-tweak/tab"
+    state.parent.mkdir(parents=True)
+    state.write_text(last)
+    code, out = tui([b"q"])
+    assert code == 0 and "Subsets" in out and state.read_text() == "urgency\n"
+
+
 def test_launchers_work_through_a_link(themes):
     link = themes / "theme"
     link.symlink_to(REPO / "tweak-themes")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tw-tweak: adjust Taskwarrior from the terminal, a tab for each subject.
 
-  tw-tweak                        the Urgency tab
+  tw-tweak                        the tab you used last (at first, Urgency)
   tw-tweak urgency [SUBSET]       start at projects, tags, virtual, keywords or a UDA
   tw-tweak themes [REPORT]        start at the theme tw shows REPORT in
   tw-tweak reports [REPORT]       build a report: columns, labels, sort and filter, with a live preview
@@ -15,11 +15,13 @@ In the app a tab's number shows it. q quits, asking about anything unsaved in an
 
 import curses
 import importlib
+import os
 import sys
+from pathlib import Path
 
 from tw_tui import CP_HDR_DIM, CP_HDR_HL, CP_HEADER, Unavailable, run_curses
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 TABS = [("urgency", "Urgency"), ("themes", "Themes"), ("hooks", "Hooks"),
         ("reports", "Reports")]                     # module tweak_<name>, title
@@ -29,6 +31,27 @@ IDLE_MS = 80        # keys this long apart count as a pause
 
 def start(name, argv=()):
     return importlib.import_module(f"tweak_{name}").start(list(argv))
+
+
+def last_tab_file():
+    """Per station, so not in ~/.task, which gittw syncs."""
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "tw-tweak" / "tab"
+
+
+def last_tab():
+    try:
+        name = last_tab_file().read_text().strip()
+    except (OSError, ValueError):
+        name = ""
+    return name if name in [n for n, _ in TABS] else TABS[0][0]
+
+
+def remember_tab(name):
+    try:
+        last_tab_file().parent.mkdir(parents=True, exist_ok=True)
+        last_tab_file().write_text(name + "\n")
+    except OSError:
+        pass            # only a convenience
 
 
 class Shell:
@@ -98,16 +121,29 @@ def main(argv):
     if argv and argv[0] == "--version":
         print(f"tw-tweak {VERSION}")
         return 0
-    name = ALIASES.get(argv[0], argv[0]) if argv else TABS[0][0]
+    name = ALIASES.get(argv[0], argv[0]) if argv else last_tab()
     if name not in [n for n, _ in TABS]:
         print(f"tw-tweak: no tab '{name}'; there are: {', '.join(n for n, _ in TABS)}", file=sys.stderr)
         return 2
     try:
-        make = start(name, argv[1:])
+        try:
+            make = start(name, argv[1:])
+        except Unavailable:
+            if argv or name == TABS[0][0]:
+                raise
+            name = TABS[0][0]           # the last tab can't open now: that mustn't keep the app shut
+            make = start(name)
     except Unavailable as e:
         print(f"tw-tweak: {e}", file=sys.stderr)
         return 1
-    run_curses(lambda scr: Shell(scr, name, make).run())
+
+    def run(scr):
+        shell = Shell(scr, name, make)
+        try:
+            shell.run()
+        finally:
+            remember_tab(shell.name)
+    run_curses(run)
     return 0
 
 
