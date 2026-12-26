@@ -12,7 +12,7 @@ import re
 import shlex
 import subprocess
 
-from tw_app import app_files, config_error, find_app, find_tw
+from tw_app import app_files, config_error, find_app, find_tw, kept_by_hook
 from tw_tui import (
     CP_ACTIVE, CP_DIM, CP_HDR_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER, CP_LINE, CP_SELECTED, CP_TITLE,
     CP_WARN, TASK_DIR, THEMES_RC, Tab, Unavailable, addstr_ansi, ask_key, cells, clip, draw_frame,
@@ -30,7 +30,6 @@ NOT_DEFAULTS = {"id", "uuid", "status", "urgency", "entry", "modified", "end", "
 
 _KEY_RE = re.compile(r"^\s*context\.([^.=]+?)(?:\.(read|write))?\s*=(.*)$")
 _INC_RE = re.compile(r"^\s*include\s+(.+?)\s*$")
-_KEPT_RE = re.compile(r"auto-?maintained|maintained by|generated|do not edit", re.I)
 
 # ──────────────────────────────────────────────────────────────
 # What the rc files say
@@ -46,15 +45,6 @@ class Line:
 def is_set(name):
     """Is it one of the contexts tw makes for a set (tw @+)?"""
     return name == "cmx" or name.startswith("cmx:")
-
-
-def kept_by_hook(lines, i):
-    """Whether the comment right above line i says a program writes it."""
-    comment = []
-    while i and lines[i - 1].lstrip().startswith("#"):
-        i -= 1
-        comment.append(lines[i])
-    return bool(_KEPT_RE.search(" ".join(comment)))
 
 
 def find_lines(taskrc):

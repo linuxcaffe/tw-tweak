@@ -3,6 +3,7 @@
 No curses here except the attributes; tweak_hooks draws it.
 """
 
+import difflib
 import os
 import re
 import shutil
@@ -131,6 +132,110 @@ def read_text(path):
         return "", "not a text file"
     text = data[:MAX_BYTES].decode("utf-8", "replace")
     return text + ("\n… (cut here: the file is longer)" if len(data) > MAX_BYTES else ""), ""
+
+# ── New defaults: the <name>.rc.new an update leaves beside a config ──────────
+
+_KEPT_RE = re.compile(r"auto-?maintained|maintained by|generated|do not edit", re.I)
+
+
+def kept_by_hook(lines, i):
+    """Whether the comment right above line i says a program writes it."""
+    comment = []
+    while i and lines[i - 1].lstrip().startswith("#"):
+        i -= 1
+        comment.append(lines[i])
+    return bool(_KEPT_RE.search(" ".join(comment)))
+
+
+def settings(lines):
+    """{name: value} as Taskwarrior reads them."""
+    out = {}
+    for line in lines:
+        name, eq, value = line.partition("#")[0].partition("=")
+        if eq and name.strip():
+            out[name.strip()] = value.strip()
+    return out
+
+
+class Change:
+    """One place where the new default differs: yours[start:end] against its lines."""
+
+    def __init__(self, yours, start, end, lines):
+        self.start, self.end, self.old, self.lines = start, end, yours[start:end], lines
+        self.result = yours[:start] + lines + yours[end:]
+        before, after = settings(yours), settings(self.result)
+        self.added = [n for n in after if n not in before]
+        self.replaced = [(n, before[n], after[n]) for n in after if n in before and before[n] != after[n]]
+        self.lost = [n for n in before if n not in after]
+
+    def summary(self):
+        parts = [f"{n}: {old or 'empty'} → {new or 'empty'}" for n, old, new in self.replaced]
+        parts += [f"only in yours: {', '.join(self.lost)}"] if self.lost else []
+        parts += [f"new: {', '.join(self.added)}"] if self.added else []
+        return "; ".join(parts) or "no setting changes, only comments or layout"
+
+
+class NewDefault:
+    """<name>.rc.new against the config it was left beside. A line that a hook writes (a context's
+    filter) counts as the same whatever its value."""
+
+    def __init__(self, target):
+        self.target, self.path = target, new_path(target)
+        self.changes, self.error, self.data, self.yours = [], "", b"", []
+        try:
+            self.data, new = target.read_bytes(), self.path.read_bytes()
+            self.date = time.strftime("%Y-%m-%d", time.localtime(self.path.stat().st_mtime))
+        except OSError as e:
+            self.error = e.strerror or str(e)
+            return
+        if b"\0" in self.data + new or max(len(self.data), len(new)) > MAX_BYTES:
+            self.error = "not a config file that can be compared"
+            return
+        self.yours, theirs = self.split(self.data), self.split(new)
+        match = difflib.SequenceMatcher(None, self.comparable(self.yours), self.comparable(theirs), autojunk=False)
+        self.changes = [Change(self.yours, a, b, theirs[c:d])
+                        for what, a, b, c, d in match.get_opcodes() if what != "equal"]
+
+    @staticmethod
+    def split(data):
+        text = data.decode("utf-8", "surrogateescape")
+        return [line + "\n" for line in text.removesuffix("\n").split("\n")] if text else []
+
+    @staticmethod
+    def comparable(lines):
+        return [line.partition("=")[0].strip() + "= by a hook"
+                if re.match(r"\s*context\.[^=]*=", line) and kept_by_hook(lines, i) else line.rstrip()
+                for i, line in enumerate(lines)]
+
+    def with_change(self, change):
+        """The config's bytes with the new default's lines in that place."""
+        return "".join(change.result).encode("utf-8", "surrogateescape")
+
+    def lay_out(self, width, selected):
+        """(lines, [the line each change starts on])."""
+        out, starts = [], []
+        for n, change in enumerate(self.changes):
+            starts.append(len(out))
+            head = f"{'▶' if n == selected else ' '} {n + 1}/{len(self.changes)}  line {change.start + 1}  "
+            out += wrap([(head, "title"), (change.summary(), "bold" if n == selected else "")], width, 4)
+            for sign, style, lines in ((" ", "dim", self.yours[max(0, change.start - 1):change.start]),
+                                       ("-", "warn", change.old), ("+", "code", change.lines),
+                                       (" ", "dim", self.yours[change.end:change.end + 1])):
+                for line in lines:
+                    out += wrap([(f"  {sign} {clean(line.rstrip())}", style)], width, 6)
+            out.append([])
+        return out, starts
+
+
+def new_path(path):
+    return path.with_name(path.name + ".new")
+
+
+def new_defaults(base):
+    """The new defaults waiting in config/ that say something the user's file doesn't."""
+    found = (NewDefault(path.with_suffix("")) for path in sorted((base / "config").glob("*.new"))
+             if path.with_suffix("").is_file() and not is_secret(path))
+    return [new for new in found if new.changes or new.error]
 
 # ── Laying text out ────────────────────────────────────────────────────────────
 # A line is [(text, style)], style one of: '' title code dim bold on warn

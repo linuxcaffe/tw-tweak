@@ -199,6 +199,16 @@ def rewrite(changes):
     return undo
 
 
+def put_back(path, before, after):
+    """A function that gives path its old bytes again, unless something else has written to it
+    since. None stands for no file."""
+    def undo():
+        if (path.read_bytes() if path.exists() else None) != after:
+            raise Changed(f"{rc_path(path)} has changed since: not undone")
+        path.write_bytes(before)
+    return undo
+
+
 def switch_include(item):
     lines = item.source.read_text().splitlines(keepends=True)
     if item.line_no >= len(lines) or lines[item.line_no].rstrip("\r\n") != item.text:
@@ -297,8 +307,8 @@ class Panel:
 # ──────────────────────────────────────────────────────────────
 
 class Entry:
-    """A row of the page: kind is info, readme, program, config or other; item the Program or, for a
-    config, its Include lines."""
+    """A row of the page: kind is info, readme, program, config, new or other; item the Program, for a
+    config its Include lines, for a new default the NewDefault."""
 
     def __init__(self, kind, name, path=None, item=None):
         self.kind, self.name, self.path, self.item = kind, name, path, item
@@ -318,7 +328,9 @@ class AppPage:
         self.files = Panel("Files")
         self.in_text = False                # whether the arrows scroll the text
         self.scroll, self.shown, self.laid = 0, None, None
+        self.body_h = 1                     # until draw() knows
         self.tracked = {}
+        self.wide, self.change, self.starts = True, 0, []       # the change of a new default selected
         self.info = None
         if self.app:
             self.info = host.infos.get(self.app) or tw_app.AppInfo(self.app, tw_app.find_tw(self.base))
@@ -343,7 +355,7 @@ class AppPage:
         lines = [i for _, found in load_includes(self.host.taskrc) for i in found]
         hooks, scripts, configs, others, seen = [], [], [], [], set()
         for path in paths:
-            if path in seen or tw_app.is_secret(path):
+            if path in seen or tw_app.is_secret(path) or path.suffix == ".new" and path.with_suffix("") in paths:
                 continue
             seen.add(path)
             if not (path.exists() or path.is_symlink() or path in listed or path == self.origin):
@@ -356,6 +368,9 @@ class AppPage:
                 same = [i for i in lines if i.target.resolve() == path.resolve()]
                 if same or path.parent == self.base / "config" or path.suffix in (".rc", ".theme"):
                     configs.append(Entry("config", path.name, path, same))
+                    new = tw_app.new_path(path)
+                    if path.is_file() and new.is_file():
+                        configs.append(Entry("new", new.name, new, tw_app.NewDefault(path)))
                 else:                       # a systemd unit, a library elsewhere…
                     others.append(Entry("other", path.name, path))
         hooks.sort(key=lambda e: ((*HOOK_EVENTS, OTHER).index(e.item.event), e.name))
@@ -373,7 +388,7 @@ class AppPage:
         self.hooks = [e.item for e in hooks if e.item.event != OTHER and e.item.mode is not None]
         own = {p.resolve() for p in seen}
         # Not the lines inside the app's own rc: they come and go with it
-        self.includes = [i for e in configs for i in e.item if i.source.resolve() not in own]
+        self.includes = [i for e in configs if e.kind == "config" for i in e.item if i.source.resolve() not in own]
         self.laid = None
 
     def close(self):
@@ -402,6 +417,8 @@ class AppPage:
             return ("●", CP_ACTIVE) if entry.item.on else ("○", CP_DIM)
         if not entry.path.exists():
             return "✗", CP_WARN
+        if entry.kind == "new":
+            return ("+", CP_WARN) if entry.item.changes or entry.item.error else ("·", CP_DIM)
         if entry.kind == "other":
             return " ", CP_BASE
         return ("●", CP_ACTIVE) if any(i.on for i in entry.item) else \
@@ -418,6 +435,15 @@ class AppPage:
             event = entry.item.event if path.parent == self.host.hooks_dir else "script"
             out.append([(f"{event}, {on}; read-only here: an update of the app replaces it", "dim")])
             return out
+        if entry.kind == "new":
+            name, n = entry.item.target.name, len(entry.item.changes)
+            if entry.item.error:
+                return [*out, [(entry.item.error, "warn")]]
+            out.append([(f"The app's new default, left by an update on {entry.item.date}. "
+                         f"Taskwarrior doesn't read it: {name} is still as you had it.", "dim")])
+            return [*out, [(f"{n} change{'s' * (n != 1)}: ", ""), ("- yours", "warn"), ("  ", ""), ("+ new", "code")]
+                    if n else [(f"Nothing in it that {name} doesn't have, except perhaps the value of a line "
+                                "that a hook writes. x removes it.", "")]]
         if entry.kind == "other":
             return [*out, [("read-only here: an update of the app replaces it", "dim")]]
         for i in entry.item:
@@ -461,6 +487,9 @@ class AppPage:
                 word = "missing" if not e.path.exists() else "included" if any(i.on for i in e.item) else \
                     "include switched off" if e.item else "no include line"
                 out.append([(f"{'Config':<12}", "dim"), (f"{e.name}: {word}", "")])
+            elif e.kind == "new" and e.item.changes:
+                n = len(e.item.changes)
+                out.append([(" " * 12, "dim"), (f"{e.name}: a new default, {n} change{'s' * (n != 1)}", "warn")])
         if not self.info.done:
             out += [[], [("asking tw -i …", "dim")]]
         elif self.info.error:
@@ -471,6 +500,12 @@ class AppPage:
         entry = self.files.item
         if entry.kind == "info":
             return self.info_lines(width)
+        if entry.kind == "new":
+            out = [line for note in self.notes(entry) for line in tw_app.wrap(note, width)] + [[]]
+            self.change = max(0, min(self.change, len(entry.item.changes) - 1))
+            lines, starts = entry.item.lay_out(width, self.change)
+            self.starts = [len(out) + s for s in starts]
+            return out + lines
         text, error = tw_app.read_text(entry.path)
         if entry.kind == "readme":
             return tw_app.markdown(text, width) if not error else [[(error, "warn")]]
@@ -489,11 +524,11 @@ class AppPage:
         draw_header(scr, [*tabs, head])
         entry = self.files.item
         self.body_h = body_h = max(1, h - top - 1)
-        wide = w >= self.FILES_W + 36
+        wide = self.wide = w >= self.FILES_W + 36
         x = self.FILES_W if wide else 0
         width = max(1, w - x - 3)
         if self.shown != entry.key:
-            self.shown, self.scroll, self.laid = entry.key, 0, None
+            self.shown, self.scroll, self.laid, self.change = entry.key, 0, None, 0
         if self.laid is None or self.laid[0] != width:
             self.laid = width, self.text_lines(width)
         lines = self.laid[1]
@@ -540,6 +575,9 @@ class AppPage:
             keys.append(f"a app {'off' if self.any_on() else 'on'}")
         if entry.kind == "config" and not self.is_state(entry):
             keys.append("e edit")
+        if entry.kind == "new":
+            keys += ["n/p change", "t take it"] if entry.item.changes else []
+            keys += [f"e edit {entry.item.target.name}", "x remove"]
         if self.host.undo:
             keys.append(f"u undo {self.host.undo[-1][0]}")
         return "  ".join([*keys, "Tab files" if self.in_text else "Tab text", "PgUp/PgDn scroll", "q quit"])
@@ -581,8 +619,77 @@ class AppPage:
         if host.do(f"{self.app} {state}", switch_app, hooks, lines, on):
             host.message = f"{self.app} {state}: {what}; scripts untouched"
 
+    def show_change(self, step=0):
+        """Select a change of the new default and bring it into view; False if it was already there."""
+        n = max(0, min(self.change + step, len(self.starts) - 1))
+        seen = (self.wide or self.in_text) and n == self.change and \
+            self.scroll <= self.starts[n] < self.scroll + self.body_h
+        if not seen:
+            self.change, self.laid = n, None
+            self.in_text = self.in_text or not self.wide
+            self.scroll = max(0, self.starts[n] - 1)
+        return not seen
+
+    def may_change(self, new):
+        """Whether new's config can be written: not the app's own, and still as it was compared."""
+        if self.is_state(Entry("config", new.target.name, new.target, [])):
+            self.host.message = f"{new.target.name} is written by the app as it runs: view only"
+        elif not new.target.is_file() or new.target.read_bytes() != new.data:
+            self.host.message = f"{new.target.name} has changed: r rereads it"
+        else:
+            return True
+        return False
+
+    def take(self):
+        """Put the selected change of a new default in the user's config."""
+        entry, host = self.files.item, self.host
+        if self.show_change():
+            host.message = "this is the change t takes: t again"
+            return
+        new, change = entry.item, entry.item.changes[self.change]
+        if not self.may_change(new):
+            return
+        mine = [n for n, _, _ in change.replaced] + change.lost
+        if mine and ask_key(self.scr, f"  This replaces your {', '.join(mine)}. Take it?   "
+                                      "y yes · any other key no") != ord("y"):
+            return
+        after = new.with_change(change)
+        try:
+            new.target.write_bytes(after)
+        except OSError as e:
+            host.message = f"{new.target.name}: {e.strerror}"
+            return
+        self.written(f"change to {new.target.name}", new.target, new.data, after)
+        if not self.files.item.item.changes and "u undoes" not in host.message:
+            host.message = f"{new.target.name} has all of it now: x removes {new.path.name}"
+
+    def remove_new(self):
+        entry, host = self.files.item, self.host
+        try:
+            before = entry.path.read_bytes()
+            entry.path.unlink()
+        except OSError as e:
+            host.message = f"{entry.name}: {e.strerror}"
+            return
+        host.undo.append((f"removal of {entry.name}", put_back(entry.path, before, None)))
+        self.select(entry.item.target)
+        host.reload()
+        host.message = f"{entry.name} removed; {entry.item.target.name} stays as it is"
+
+    def written(self, what, path, before, after):
+        """After a config was changed: its undo, and whether Taskwarrior still reads it."""
+        host = self.host
+        host.undo.append((what, put_back(path, before, after)))
+        host.reload()
+        included = any(i.on for e in self.files.items if e.kind == "config" and e.path == path for i in e.item)
+        problem = tw_app.config_error()
+        host.message = f"Taskwarrior can't read its config now: {problem}   u undoes the {what.split()[0]}" if problem \
+            else f"{path.name} saved" + ("; Taskwarrior reads its config fine" if included else "")
+
     def edit(self):
         entry, host = self.files.item, self.host
+        if entry.kind == "new":             # the user's own file, with this one to read beside it
+            entry = Entry("config", entry.item.target.name, entry.item.target)
         if entry.kind != "config":
             host.message = "only config files can be edited here"
             return
@@ -601,17 +708,7 @@ class AppPage:
         if error or after == before:
             host.message = error or f"{entry.name} unchanged"
             return
-
-        def undo():
-            if not path.exists() or path.read_bytes() != after:
-                raise Changed(f"{rc_path(path)} has changed since: not undone")
-            path.write_bytes(before)
-
-        host.undo.append((f"edit of {entry.name}", undo))
-        host.reload()
-        problem = tw_app.config_error()
-        host.message = f"Taskwarrior can't read its config now: {problem}   u undoes the edit" if problem \
-            else f"{entry.name} saved" + ("; Taskwarrior reads its config fine" if any(i.on for i in entry.item) else "")
+        self.written(f"edit of {entry.name}", path, before, after)
 
     def handle(self, key):
         """Act on a key: False to quit, None to go back to the lists."""
@@ -639,6 +736,18 @@ class AppPage:
             self.toggle_app()
         elif key == ord("e"):
             self.edit()
+        elif key in map(ord, "nptx"):
+            entry = self.files.item
+            if entry.kind != "new":
+                self.host.message = "that key is for a new default (.new), under config"
+            elif key == ord("x"):
+                self.remove_new()
+            elif not entry.item.changes:
+                self.host.message = "no changes to go through: x removes it"
+            elif key == ord("t"):
+                self.take()
+            else:
+                self.show_change(1 if key == ord("n") else -1)
         elif key == ord("u"):
             self.host.undo_last()
         elif key == ord("r"):
@@ -659,12 +768,14 @@ class HooksScreen(Tab):
         self.panels = [self.hooks, self.scripts, self.includes]
         self.focus = self.hooks
         self.undo = []                      # [(what was done, function)]
+        self.last_new = None                # the config whose new default n opened last
         self.reload()
 
     def reload(self):
         apps = tw_app.app_files(self.base)
         self.wrappers = read_wrappers(self.base)
         self.hooks_off = hooks_are_off()
+        self.new = tw_app.new_defaults(self.base)
         programs = load_programs(self.hooks_dir)
         rows = []
         for event in (*HOOK_EVENTS, OTHER):
@@ -763,6 +874,7 @@ class HooksScreen(Tab):
             bar = "  Space on/off  Enter app page" + \
                   ("  d all off  e all on" if self.focus is self.hooks else "") + \
                   ("  m move .taskrc's to included.rc" if self.focus is self.includes else "") + \
+                  (f"  n new defaults ({len(self.new)})" if self.new else "") + \
                   (f"  u undo {self.undo[-1][0]}" if self.undo else "") + "  Tab panel  r reread  q quit"
         draw_status(scr, bar)
         scr.refresh()
@@ -809,7 +921,7 @@ class HooksScreen(Tab):
 
     def name(self, row):
         if isinstance(row, Include):
-            return rc_path(row.target)
+            return rc_path(row.target) + ("  + new default" if any(n.target == row.target for n in self.new) else "")
         name = row.name
         if row.event != OTHER and name[len(row.event):len(row.event) + 1] in ("_", "-", "."):
             name = name[len(row.event) + 1:]        # the heading says the event
@@ -895,6 +1007,17 @@ class HooksScreen(Tab):
         if item:
             self.page = AppPage(self, self.path(item))
 
+    def open_new(self):
+        """The page of the next app with a new default waiting, on that file."""
+        if not self.new:
+            self.message = "no new defaults waiting"
+            return
+        targets = [n.target for n in self.new]
+        target = next((t for t in targets if self.last_new and t > self.last_new), targets[0])
+        self.last_new = target
+        self.page = AppPage(self, target)
+        self.page.select(tw_app.new_path(target))
+
     def handle(self, key):
         self.message = ""
         if self.page:
@@ -918,6 +1041,8 @@ class HooksScreen(Tab):
             self.toggle()
         elif key in (10, 13):
             self.open_page()
+        elif key == ord("n"):
+            self.open_new()
         elif key in (ord("d"), ord("e")) and self.focus is self.hooks:
             self.switch_all(key == ord("e"))
         elif key == ord("m") and self.focus is self.includes:

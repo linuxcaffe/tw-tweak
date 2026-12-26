@@ -296,6 +296,7 @@ of the selected one's app; `↑2` or `↓2` in a list's title says how many of t
 | `Enter` | open the page of the app it belongs to |
 | `u` | undo, as far back as when you opened the app |
 | `d`, `e` | all hooks off, or on (asks first; `u` puts back the ones that were off) |
+| `n` | open the next config with a new default waiting (see below) |
 | `m` | move `.taskrc`'s includes to `~/.task/config/included.rc` (asks first; `local.rc` stays) |
 | `Tab` | next list |
 | `r`, `q` | reread, quit |
@@ -324,6 +325,29 @@ config has no include line. A file that belongs to no app gets a page of its own
 | `Tab`, `←` `→` | arrows move over the files, or scroll the text |
 | `PgUp`, `PgDn` | scroll the text |
 | `Esc`, `q` | back to the lists, quit |
+
+#### New defaults
+
+An update never overwrites your config. When the app's own version of it has changed, that one is left beside yours as
+`<name>.rc.new`, which Taskwarrior doesn't read. `n` in the lists opens the next one waiting, and on
+the app page it is listed under your config, marked `+`. The text shows each place where the two
+differ (`-` yours, `+` new), headed by what it would do to your settings:
+
+```
+▶ 1/3  line 7  gamify.enabled: yes → no
+  2/3  line 11  new: gamify.spool-clients, gamify.most-wanted
+```
+
+| Key | |
+|---|---|
+| `n`, `p` | next or previous change |
+| `t` | take the selected change into your config (asks first if that replaces or drops a setting of yours) |
+| `e` | edit your config by hand instead |
+| `x` | remove the `.new` file, when you're done with it |
+| `u` | undo any of these |
+
+A context's filter that a hook keeps rewriting (`need`, `tod`) isn't counted as a difference. An update that still
+finds your config different leaves a `.new` again.
 
 Only configs can be edited: an update replaces the rest. Files the app writes as it runs
 (`nag-state.rc`) are view only, and credentials (`.creds`) are never shown.
