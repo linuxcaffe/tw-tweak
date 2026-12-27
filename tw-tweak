@@ -6,6 +6,7 @@
   tw-tweak themes [REPORT]        start at the theme tw shows REPORT in
   tw-tweak reports [REPORT]       build a report: columns, labels, sort and filter, with a live preview
   tw-tweak contexts [CONTEXT]     make and change contexts, and see what each one shows
+  tw-tweak udas [UDA]             every setting of a UDA, and the file and line it comes from
   tw-tweak hooks                  hooks, scripts and rc includes: on and off, and a page per app
   tw-tweak themes -l              list the themes; more: tw-tweak themes --help
 
@@ -25,8 +26,8 @@ from tw_tui import CP_HDR_DIM, CP_HDR_HL, CP_HEADER, Unavailable, run_curses
 VERSION = "1.6.0"
 
 TABS = [("urgency", "Urgency"), ("themes", "Themes"), ("hooks", "Hooks"),
-        ("reports", "Reports"), ("contexts", "Contexts")]                     # module tweak_<name>, title
-ALIASES = {"theme": "themes", "hook": "hooks", "report": "reports", "context": "contexts"}
+        ("reports", "Reports"), ("contexts", "Contexts"), ("udas", "UDAs")]   # module tweak_<name>, title
+ALIASES = {"theme": "themes", "hook": "hooks", "report": "reports", "context": "contexts", "uda": "udas"}
 IDLE_MS = 80        # keys this long apart count as a pause
 
 

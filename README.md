@@ -11,6 +11,8 @@ Adjust Taskwarrior from the terminal: one app, a tab for each subject.
   live preview on your own tasks
 - **Contexts**: make and change contexts, see which file each is defined in and which tasks it
   shows, and switch them on and off, several at once with `tw`
+- **UDAs**: every setting a UDA has or could have, the file and line it comes from, and what overrides
+  what; make a new one
 
 It replaces `urgency-tweaker`, `theme-select` and `hook-ctrl`.
 Requires Taskwarrior 2.6.x and Python 3.8+.
@@ -25,12 +27,13 @@ tw-tweak themes -l            # list the themes, numbered
 tw-tweak themes 3 next        # run 'task next' once with theme 3
 tw-tweak reports list         # change the list report
 tw-tweak contexts home        # change the context home
+tw-tweak udas state           # every setting of the UDA state
 tw-tweak hooks                # hooks, scripts and includes; --dir PATH for another hooks folder
 ```
 
 From `tw`, all of these work as `tw tweak …`: `tw tweak`, `tw tweak hooks`, `tw tweak themes list`.
 
-`1` to `5` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
+`1` to `6` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
 about anything unsaved in any tab (on an app page, `Esc` goes back to the lists). `tweak-urgency`, `tweak-themes`, `tweak-hooks`
 and `tweak-reports` open one tab: they are for the `tw` keywords (`tw urgency`, `tw theme`, `tw hooks`, `tw report`) to run.
 
@@ -438,6 +441,28 @@ change the app's settings, in the file `e` opens. Defaults you give such a conte
 **Several at once** are `tw`'s sets (`tw @+ home`, `tw @- home`), which `Space` runs; a task then has to
 match all of them. The context `tw` makes for the set isn't in the list. Write a change to one that is
 in the set, and the set is rebuilt. Without `tw`, `Space` switches from one context to another.
+
+## UDAs
+
+On the left your user defined attributes, with their type and how many tasks have them. On the right every
+setting the selected one has or could have: its definition, urgency and color, then the same for each of its
+values. Beside each is the file and line it comes from; dim ones aren't set. Below, what the setting does.
+
+| Key | |
+|---|---|
+| `Enter`, `Tab` | go to its settings, and back |
+| `E` (or `Enter` on a setting) | open the file that sets it in `$VISUAL` or `$EDITOR`, at the line |
+| `n` | new UDA: name, type, heading, values, and the file it goes in (`.taskrc` unless you change it) |
+| `u` | undo the last edit or new UDA |
+| `r`, `q` | reread, quit |
+
+`E` on a setting that isn't set puts an empty line for it in first, beside the UDA's others of its kind, for you to
+fill in. Leave it empty and it is taken out again.
+
+A `!` is worth a look: a line that another one overrides with a different value (task uses the last it reads), a
+setting task doesn't know (`uda.took.Label`), or an attribute your tasks have that nothing defines (`undefined`; `n`
+defines it). The same setting twice with the same value is fine, and only mentioned. `no type` is another program's
+settings under `uda.`, or a misspelled name.
 
 ## Tests
 
