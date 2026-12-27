@@ -29,7 +29,7 @@ def lay_out(s):
 
 def answer(monkeypatch, key):
     asked = []
-    monkeypatch.setattr(th, "ask_key", lambda scr, text: asked.append(text) or ord(key))
+    monkeypatch.setattr(th, "popup", lambda scr, title, lines: asked.append("\n".join([title, *lines])) or ord(key))
     return asked
 
 
@@ -63,7 +63,8 @@ def test_asks_before_replacing_your_settings(waiting, monkeypatch):
     s, page, rc, new = waiting
     asked = answer(monkeypatch, "n")
     s.handle(ord("t"))
-    assert "foo.on" in asked[0] and rc.read_text() == YOURS and not s.undo
+    assert "changed  foo.on: yes → no" in asked[0] and "removed" not in asked[0]
+    assert rc.read_text() == YOURS and not s.undo and "not taken" in s.message
     answer(monkeypatch, "y")
     for _ in range(3):
         lay_out(s)
@@ -72,6 +73,31 @@ def test_asks_before_replacing_your_settings(waiting, monkeypatch):
     for _ in range(3):
         s.handle(ord("u"))
     assert rc.read_text() == YOURS
+
+
+def test_names_a_setting_that_would_be_removed(waiting, monkeypatch):
+    s, page, rc, new = waiting
+    asked = answer(monkeypatch, "n")
+    for _ in range(2):
+        s.handle(ord("n"))
+        lay_out(s)
+    s.handle(ord("t"))
+    assert "removes settings from your foo.rc" in asked[0] and "removed  foo.mine = 1" in asked[0]
+    assert rc.read_text() == YOURS
+
+
+@pytest.mark.parametrize("size", [(40, 160), (12, 40), (5, 24)])
+def test_the_keys_fit_under_a_long_list(waiting, monkeypatch, size):
+    s, page, rc, new = waiting
+    rc.write_text("".join(f"foo.x{i}=a long value of mine, number {i}\n" for i in range(50)))
+    s.reload()
+    page.change = 0
+    lay_out(s)
+    asked = answer(monkeypatch, "n")
+    monkeypatch.setattr(s.scr, "getmaxyx", lambda: size)
+    assert not page.may_lose("foo.rc", page.files.item.item.changes[0])
+    lines = asked[0].split("\n")[1:]
+    assert lines[-1].startswith("y take it") and len(lines) <= max(1, size[0] - 4)
 
 
 def test_t_first_shows_a_change_out_of_view(waiting, monkeypatch):

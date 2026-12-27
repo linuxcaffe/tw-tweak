@@ -163,7 +163,8 @@ class Change:
     def __init__(self, yours, start, end, lines):
         self.start, self.end, self.old, self.lines = start, end, yours[start:end], lines
         self.result = yours[:start] + lines + yours[end:]
-        before, after = settings(yours), settings(self.result)
+        self.before = before = settings(yours)
+        after = settings(self.result)
         self.added = [n for n in after if n not in before]
         self.replaced = [(n, before[n], after[n]) for n in after if n in before and before[n] != after[n]]
         self.lost = [n for n in before if n not in after]

@@ -660,6 +660,22 @@ class AppPage:
             return True
         return False
 
+    def may_lose(self, name, change):
+        """Ask, naming every setting of the user's that taking change removes or replaces."""
+        h, w = self.scr.getmaxyx()
+        keys = "y take it · any other key no"
+        title = f"This removes settings from your {name}" if change.lost else f"This changes settings in your {name}"
+        rows = [f"removed  {n} = {change.before[n]}" for n in change.lost] + \
+               [f"changed  {n}: {old or 'empty'} → {value or 'empty'}" for n, old, value in change.replaced]
+        lines = ["".join(t for t, _ in line) for row in rows
+                 for line in tw_app.wrap([(tw_app.clean(row), "")], max(8, w - 8), 9)]
+        room = max(1, h - 6)                # popup cuts what doesn't fit: the keys must stay in view
+        if len(lines) > room:
+            lines = lines[:room - 1] + ["… and more: see the - lines of this change"]
+        key = popup(self.scr, title, [*lines, "", keys] if h > 6 else [keys])
+        self.scr.clear()
+        return key == ord("y")
+
     def take(self):
         """Put the selected change of a new default in the user's config."""
         entry, host = self.files.item, self.host
@@ -669,9 +685,8 @@ class AppPage:
         new, change = entry.item, entry.item.changes[self.change]
         if not self.may_change(new):
             return
-        mine = [n for n, _, _ in change.replaced] + change.lost
-        if mine and ask_key(self.scr, f"  This replaces your {', '.join(mine)}. Take it?   "
-                                      "y yes · any other key no") != ord("y"):
+        if (change.lost or change.replaced) and not self.may_lose(new.target.name, change):
+            host.message = f"not taken: {new.target.name} stays as it is"
             return
         after = new.with_change(change)
         try:

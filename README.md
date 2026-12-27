@@ -341,7 +341,7 @@ differ (`-` yours, `+` new), headed by what it would do to your settings:
 | Key | |
 |---|---|
 | `n`, `p` | next or previous change |
-| `t` | take the selected change into your config (asks first if that replaces or drops a setting of yours) |
+| `t` | take the selected change into your config (first lists any settings of yours it would remove or change, and asks) |
 | `e` | edit your config by hand instead |
 | `x` | remove the `.new` file, when you're done with it |
 | `u` | undo any of these |
