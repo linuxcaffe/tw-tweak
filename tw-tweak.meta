@@ -2,7 +2,7 @@
 # Adjust Taskwarrior from the terminal: tabs for urgency, color themes, hooks, reports, contexts and UDAs, with a live preview
 
 name=tw-tweak
-version=1.6.0
+version=1.7.0
 type=wrapper
 description=Adjust Taskwarrior from the terminal: tabs for urgency, color themes, hooks, reports, contexts and UDAs, with a live preview
 repo=https://github.com/linuxcaffe/tw-tweak

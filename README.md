@@ -271,11 +271,11 @@ a report, a command nor an alias of task is marked `?`. A binding matches what y
 
 #### How the switching works
 
-`theme-wrap.py` is a `pre-exec` wrapper (`theme-switch` in `~/.task/config/.tw_wrappers`): `tw`
-runs it before and after every command, no keyword needed.
-
-- **before** task runs: patches `themes.rc` if the report has a theme of its own
-- **after** task exits: restores `themes.rc` (always, even on error)
+`theme-wrap.py` is a `pre-exec` wrapper (`theme-switch` in `~/.task/config/.tw_wrappers`): `tw` 2.26.0 or
+newer runs it before every command, no keyword needed. For a report with a theme of its own, task reads a
+temporary copy of your configuration with that theme in it, for that one command. `themes.rc` itself isn't
+touched, so commands can run at the same time. In such a report task doesn't mention `rc.` overrides
+(`Configuration override …`).
 
 ### Theme search paths
 

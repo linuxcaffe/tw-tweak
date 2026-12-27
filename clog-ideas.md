@@ -14,11 +14,10 @@ Discussed 2026-12-26, after 1.4.0 put clog's rules in the Themes tab. Nothing he
 - Catch: naming sets replaces the report's own section (`default` always applies), so the picker keeps the
   report's own section ticked by default.
 
-## 2. Stop rewriting themes.rc around each tw call
+## 2. Stop rewriting themes.rc around each tw call: done in 1.7.0
 
-`theme-wrap.py` swaps the shared `themes.rc` for a report with its own theme. Two runs at once can leave the wrong
-theme, and `tw-clog` could read it mid-swap, so this comes before 3. Needs tw to let a pre-exec wrapper hand task
-rc overrides or a `TASKRC`.
+`theme-wrap.py` gives task a copy of the taskrc instead (tw 2.26.0). Filters such as `tw-clog` still get the user's own
+`TASKRC`; for 3, tw would hand them the copy too.
 
 ## 3. Color roles, defined by the theme
 

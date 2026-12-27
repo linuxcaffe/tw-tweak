@@ -13,14 +13,13 @@ Config lives in themes.rc alongside the include lines:
     report.list.theme=dark-green-256
     report.ready.theme=solarized-dark-256
 
-tw calls this script twice per invocation:
-  TW_PRE_EXEC_PHASE=pre  — patch themes.rc, save original
-  TW_PRE_EXEC_PHASE=post — restore themes.rc from saved state
+For a report with a theme of its own, task reads a copy of the taskrc that has that theme in place of
+the default one, for that command only: its path goes to the file TW_PRE_EXEC_OUT names (tw 2.26.0;
+tw gives one only for commands that never write the taskrc). Nothing of the user's is changed, so
+commands can run at the same time. The copies stay in a private temporary folder for a day: a hook's
+background job may still read one after task has finished.
 
-TW_REPORT holds the detected report name.
-TW_PRE_EXEC_SESSION holds a unique ID for this invocation (used for state file).
-
-Standalone mode (no TW_PRE_EXEC_PHASE): wraps task directly, for use without tw.
+TW_REPORT holds the detected report name, TW_TASK_ARGS task's arguments (JSON).
 """
 import os as _os_timing, time as _time_module
 if _os_timing.environ.get('TW_TIMING'):
@@ -42,8 +41,11 @@ if _os_timing.environ.get('TW_TIMING'):
 import os
 import sys
 from pathlib import Path
+import hashlib
 import re
-import subprocess
+import stat
+import tempfile
+import time
 
 # Debug configuration (default 0, triggered by tw --debug=2)
 DEBUG_MODE = 0
@@ -99,21 +101,17 @@ else:
 # Original Code
 # ============================================================================
 
+# task's words for verbose=on, and its default (Context.cpp)
+ALL_VERBOSE = ('affected,blank,context,default,edit,filter,footnote,header,label,new-id,new-uuid,'
+               'override,project,recur,special,sync')
+DEFAULT_VERBOSE = 'affected,blank,context,edit,header,footnote,label,new-id,project,special,sync,override,recur'
+
 THEMES_RC = Path.home() / '.task' / 'config' / 'themes.rc'
 THEME_SEARCH_PATHS = [
     Path.home() / '.task' / 'themes',
     Path('/usr/share/taskwarrior'),
     Path('/usr/local/share/taskwarrior'),
 ]
-
-
-def rc_path(path):
-    """How an include line names path: ~/… under the home folder, so the rc travels between stations."""
-    path = Path(path).expanduser()
-    try:
-        return '~/' + str(path.relative_to(Path.home()))
-    except ValueError:
-        return str(path)
 
 
 def get_report_themes():
@@ -139,42 +137,114 @@ def find_theme_path(stem):
     return None
 
 
-def patch_themes_rc(theme_path):
-    """Rewrite themes.rc with theme_path as the sole active include.
+def resolve_include(source, name):
+    """As task does: relative to the including file's folder, then to its own themes folder."""
+    path = Path(name).expanduser()
+    places = [source.parent / path, *(d / path for d in THEME_SEARCH_PATHS[1:])]
+    return next((p for p in places if p.exists()), places[0])
 
-    Returns original file text (for restore), or None if themes.rc is absent
-    or already has the right theme active (no patch needed).
-    """
-    try:
-        original = THEMES_RC.read_text()
-    except FileNotFoundError:
-        return None
 
-    lines = []
-    found = False
-    already_active = False
-    for line in original.splitlines(keepends=True):
-        m = re.match(r'\s*#?\s*include\s+(\S+\.theme)', line)
+def without_override(verbose):
+    """A verbose setting that says all it did, except where the rc file is and what rc. overrides
+    there are: task tells the two apart by one word, and the first would show on every report."""
+    if verbose.lower() in ('on', '1', 'yes', 'y', 'true', 't'):
+        verbose = ALL_VERBOSE
+    words = [w.strip() for w in verbose.split(',')]
+    if 'override' not in words:
+        return verbose
+    if 'footnote' not in words:
+        words.append('footnote')            # override implies it
+    return ','.join(w for w in words if w != 'override')
+
+
+def themed_taskrc(taskrc, theme_path):
+    """The text of taskrc with theme_path as the only theme, or None when it is that already (or
+    taskrc doesn't lead to themes.rc). Files that lead there are written out in place, the others
+    included by their full path, so everything is read in the same order as before."""
+    themes, texts, out = THEMES_RC.resolve(), {}, []
+    found = {'themes': False, 'same': False, 'verbose': DEFAULT_VERBOSE}
+
+    def lines(path):
+        """[(line, the file it includes or None)]"""
+        path = path.resolve()
+        if path not in texts:
+            try:
+                raw = path.read_text().splitlines()
+            except (OSError, UnicodeDecodeError):
+                raw = []
+            includes = [re.match(r'\s*include\s+(.+?)\s*$', line.split('#')[0]) for line in raw]
+            texts[path] = [(line, resolve_include(path, m.group(1)) if m else None) for line, m in zip(raw, includes)]
+        return texts[path]
+
+    def leads(path, above=()):
+        real = path.resolve()
+        return real == themes or real not in above and len(above) < 10 and \
+            any(leads(target, (*above, real)) for _, target in lines(path) if target)
+
+    def note(line):
+        m = re.match(r'\s*verbose\s*=(.*)', line.split('#')[0])
         if m:
-            p = Path(m.group(1)).expanduser()
-            if p.resolve() == theme_path.resolve():
-                if not line.lstrip().startswith('#'):
-                    already_active = True  # already the active theme — no patch needed
-                lines.append(f'include {rc_path(p)}\n')
-                found = True
+            found['verbose'] = m.group(1).strip()
+
+    def scan(path, above=()):
+        for line, target in lines(path) if path.resolve() not in above and len(above) < 10 else ():
+            scan(target, (*above, path.resolve())) if target else note(line)
+
+    def write(path, above=()):
+        here = path.resolve()
+        if here in above:
+            return
+        old = [t for _, t in lines(path) if t and t.suffix == '.theme'] if here == themes else []
+        if here == themes:
+            found['themes'] = True
+            found['same'] = [t.resolve() for t in old] == [theme_path.resolve()]
+        placed = False
+        for line, target in lines(path):
+            if not target:
+                out.append(line)
+                note(line)
+            elif here == themes and target.suffix == '.theme':
+                if not placed:
+                    out.append(f'include {theme_path}')
+                placed = True
+            elif leads(target):
+                write(target, (*above, here))
             else:
-                lines.append(f'#include {rc_path(p)}\n')
-        else:
-            lines.append(line)
+                out.append(f'include {target}')
+                scan(target)
+        if here == themes and not placed:
+            out.append(f'include {theme_path}')
 
-    if already_active:
-        return None  # nothing to do, nothing to restore
+    write(taskrc)
+    if found['same'] or not found['themes']:
+        return None
+    quiet = without_override(found['verbose'])
+    if quiet != found['verbose']:
+        out.append(f'verbose={quiet}')
+    return '\n'.join(out) + '\n'
 
-    if not found:
-        lines.append(f'include {rc_path(theme_path)}\n')
 
-    THEMES_RC.write_text(''.join(lines))
-    return original
+def keep(text):
+    """Write text to a file of its own in a folder only the user can read; return its path. The same
+    text is the same file, so there are only as many as there are themes in use."""
+    base = os.environ.get('XDG_RUNTIME_DIR') or tempfile.gettempdir()      # Termux has no /tmp
+    folder = Path(base) / f'tw-theme-{os.getuid()}'
+    folder.mkdir(mode=0o700, exist_ok=True)
+    st = folder.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise OSError(f'{folder} is not a private folder of yours')
+    path = folder / f'{hashlib.sha1(text.encode("utf-8", "surrogateescape")).hexdigest()[:16]}.rc'
+    fd, new = tempfile.mkstemp(dir=folder)
+    with os.fdopen(fd, 'w') as f:
+        f.write(text)
+    os.replace(new, path)                   # whole or not at all, for one that reads it now
+    for old in folder.iterdir():
+        try:
+            if time.time() - old.stat().st_mtime > 86400:
+                old.unlink()
+        except OSError:
+            pass                            # another run was first
+    return path
 
 
 def _find_configured_report(report_themes):
@@ -208,98 +278,21 @@ def _find_configured_report(report_themes):
     return None
 
 
-def _state_file(session):
-    """Where pre keeps the original themes.rc for post: the user's temp dir (Termux has no /tmp)."""
-    import tempfile
-    base = os.environ.get('XDG_RUNTIME_DIR') or tempfile.gettempdir()
-    return Path(base) / f'tw-theme-wrap-{os.getuid()}-{session}.state'
-
-
-def run_pre():
-    """Pre-exec phase: patch themes.rc for the requested report."""
-    session = os.environ.get('TW_PRE_EXEC_SESSION', 'default')
-
-    report_themes = get_report_themes()
-    if not report_themes:
-        sys.exit(0)
-
-    report = _find_configured_report(report_themes)
-    if not report:
-        sys.exit(0)
-
-    theme_path = find_theme_path(report_themes[report])
-    if not theme_path:
-        sys.exit(0)
-
+def main():
+    out = os.environ.get('TW_PRE_EXEC_OUT')
+    if os.environ.get('TW_PRE_EXEC_PHASE') != 'pre' or not out:
+        return
     try:
-        state = _state_file(session)
-        original = THEMES_RC.read_text()
-        state.write_text(original)          # saved before the patch, so post can always restore
-        if patch_themes_rc(theme_path) is None:
-            state.unlink()                  # already the right theme: nothing to restore
+        themes = get_report_themes()
+        report = _find_configured_report(themes)
+        theme = find_theme_path(themes[report]) if report else None
+        taskrc = Path(os.environ.get('TASKRC') or Path.home() / '.taskrc').expanduser()
+        text = themed_taskrc(taskrc, theme) if theme else None
+        if text:
+            Path(out).write_text(f'TASKRC={keep(text)}\n')
     except Exception as e:
         # a theme is cosmetic: never let it stop the task command (tw aborts on non-zero)
         print(f"theme-switch: {e}", file=sys.stderr)
-
-    sys.exit(0)
-
-
-def run_post():
-    """Post-exec phase: restore themes.rc from saved state."""
-    session    = os.environ.get('TW_PRE_EXEC_SESSION', 'default')
-    state_file = _state_file(session)
-
-    if state_file.exists():
-        try:
-            THEMES_RC.write_text(state_file.read_text())
-            state_file.unlink()
-        except Exception:
-            pass
-
-    sys.exit(0)
-
-
-def run_standalone():
-    """Standalone mode: wrap task directly (for use without tw)."""
-    user_args = sys.argv[1:]
-
-    report_themes = get_report_themes()
-    report = None
-    for arg in user_args:
-        if not arg.startswith('-') and '=' not in arg and ':' not in arg:
-            if arg in report_themes:
-                report = arg
-                break
-
-    original = None
-    if report:
-        theme_path = find_theme_path(report_themes[report])
-        if theme_path:
-            original = patch_themes_rc(theme_path)
-
-    task_bin = None
-    import shutil
-    task_bin = shutil.which('task') or 'task'
-    try:
-        result = subprocess.run(['task'] + user_args, executable=task_bin, check=False)
-    finally:
-        if original is not None:
-            try:
-                THEMES_RC.write_text(original)
-            except Exception:
-                pass
-
-    sys.exit(result.returncode)
-
-
-def main():
-    phase = os.environ.get('TW_PRE_EXEC_PHASE')
-    if phase == 'pre':
-        run_pre()
-    elif phase == 'post':
-        run_post()
-    else:
-        run_standalone()
 
 
 if __name__ == '__main__':
