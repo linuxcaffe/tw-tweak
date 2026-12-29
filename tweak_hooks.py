@@ -263,11 +263,11 @@ def switch_app(hooks, includes, on):
 
 
 def plan_migration(taskrc, included):
-    """The includes to move from .taskrc to included.rc. Not local.rc: it is this station's
-    own, and has to stay last so that it wins."""
-    local = included.parent.parent / "local.rc"
+    """The includes to move from .taskrc to included.rc. Not apps.rc: tw writes it, and it has to stay first.
+    Not local.rc: it is this station's own, and has to stay last so that it wins."""
+    local, apps = included.parent.parent / "local.rc", included.parent / "apps.rc"
     return [item for path, items in load_includes(taskrc, 0) for item in items
-            if item.on and item.target.resolve() not in (included.resolve(), local.resolve())]
+            if item.on and item.target.resolve() not in (included.resolve(), local.resolve(), apps.resolve())]
 
 
 def migrate(taskrc, included, items):

@@ -192,6 +192,21 @@ def test_moving_includes_keeps_every_setting(files, monkeypatch):
     assert (files / ".taskrc").read_text() == before and not included.exists()
 
 
+def test_tws_apps_rc_stays_first(files, monkeypatch):
+    """apps.rc is tw's: m leaves it in .taskrc, and a line in it switches off and on in place."""
+    (files / ".task/config/apps.rc").write_text("# Written by tw\ninclude ~/.task/config/b.rc\n")
+    text = (files / ".taskrc").read_text().replace("include .task/config/b.rc\n", "")
+    (files / ".taskrc").write_text("include ~/.task/config/apps.rc\n" + text)
+    s = screen(files)
+    monkeypatch.setattr(th, "popup", lambda *a: ord("y"))
+    s.move_includes()
+    assert (files / ".taskrc").read_text().startswith("include ~/.task/config/apps.rc\n")
+    assert rc("test.who") == "local" and rc("test.a") == "1" and rc("test.b") == "1"
+    select(s, s.includes, "b.rc")
+    s.toggle()
+    assert rc("test.b") == "" and "#include ~/.task/config/b.rc" in (files / ".task/config/apps.rc").read_text()
+
+
 @pytest.mark.parametrize("size", [(24, 160), (24, 60), (5, 24), (2, 10)])
 def test_tui(tui, files, size):
     path = hook(files, "on-add_x.sh")

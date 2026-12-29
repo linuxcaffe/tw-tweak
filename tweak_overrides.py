@@ -13,8 +13,8 @@ from tw_tui import (
     CP_ACTIVE, CP_DIM, CP_HDR_DIM, CP_HDR_WARN, CP_HEADER, CP_SELECTED, CP_TITLE, CP_WARN, clip,
     draw_frame, draw_header, draw_status, pad, put, rc_path, run_editor, scroll_to)
 
-# Yours, though tw's manifest may list one under an app (tw-tweak installs urgency.rc). tw 2.28.0 has the
-# same list and the same line, and puts a new app's include above them.
+# Yours, though tw's manifest may list one under an app (tw-tweak installs urgency.rc). tw 2.29.0 has the
+# same list and the same line: it includes every other app config from apps.rc, read before all of yours.
 YOUR_RCS = ("urgency.rc", "reports.rc", "indicators.rc", "local.rc")
 _YOURS_RE = re.compile(r"^#\s*yours\b", re.I)
 
@@ -107,8 +107,7 @@ class OverridesPage:
             return [(" No setting has two values: no file overrides another", H)]
         segs = [(f" {o.name}", H | curses.A_BOLD)]
         if o.wrong:
-            return segs + [("  to win, yours has to be read later: in ~/.task/local.rc, or in a file included below "
-                            "# Yours in included.rc", W)]
+            return segs + [("  tw --includes puts the apps' files before yours, so yours win", W)]
         return segs + [(f"  {o.wins.whose or 'yours'} wins: it is read last", D)]
 
     def draw(self, top, tabs):

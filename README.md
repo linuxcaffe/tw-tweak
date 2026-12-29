@@ -307,7 +307,7 @@ of the selected one's app; `↑2` or `↓2` in a list's title says how many of t
 | `d`, `e` | all hooks off, or on (asks first; `u` puts back the ones that were off) |
 | `n` | open the next config with a new default waiting (see below) |
 | `o` | which file has the last word: the settings one file overrides in another (see below) |
-| `m` | move `.taskrc`'s includes to `~/.task/config/included.rc` (asks first; `local.rc` stays) |
+| `m` | move `.taskrc`'s includes to `~/.task/config/included.rc` (asks first; `apps.rc` and `local.rc` stay) |
 | `Tab` | next list |
 | `r`, `q` | reread, quit |
 
@@ -328,8 +328,9 @@ value that counts, `○` the ones that don't, each with its file and line. `e` o
 that counts, `u` undoes the edit.
 
 Yours are `.taskrc`, `urgency.rc`, `reports.rc`, `indicators.rc`, `local.rc`, any file no app installed, and any
-include below a line starting `# Yours` in `included.rc`. To win, yours has to be read later: put it in
-`~/.task/local.rc`, or in a file below `# Yours`. `tw` 2.28.0 and later puts a new app's include above that line.
+include below a line starting `# Yours` in `included.rc`. `tw --includes` (2.29.0) makes yours win for good: it moves
+the apps' includes to `~/.task/config/apps.rc`, which `.taskrc` reads first, and every update keeps them there. An
+include switched off stays in `apps.rc`, off.
 
 ### The app page
 
