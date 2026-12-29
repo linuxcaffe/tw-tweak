@@ -7,6 +7,7 @@
   tw-tweak reports [REPORT]       build a report: columns, labels, sort and filter, with a live preview
   tw-tweak contexts [CONTEXT]     make and change contexts, and see what each one shows
   tw-tweak udas [UDA]             every setting of a UDA, and the file and line it comes from
+  tw-tweak aliases [ALIAS]        every alias, what it comes to, and new ones with a live preview
   tw-tweak hooks                  hooks, scripts and rc includes: on and off, and a page per app
   tw-tweak themes -l              list the themes; more: tw-tweak themes --help
 
@@ -23,11 +24,13 @@ from pathlib import Path
 
 from tw_tui import CP_HDR_DIM, CP_HDR_HL, CP_HEADER, Unavailable, run_curses
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 
 TABS = [("urgency", "Urgency"), ("themes", "Themes"), ("hooks", "Hooks"),
-        ("reports", "Reports"), ("contexts", "Contexts"), ("udas", "UDAs")]   # module tweak_<name>, title
-ALIASES = {"theme": "themes", "hook": "hooks", "report": "reports", "context": "contexts", "uda": "udas"}
+        ("reports", "Reports"), ("contexts", "Contexts"), ("udas", "UDAs"),
+        ("aliases", "Aliases")]   # module tweak_<name>, title
+ALIASES = {"theme": "themes", "hook": "hooks", "report": "reports", "context": "contexts", "uda": "udas",
+           "alias": "aliases"}
 IDLE_MS = 80        # keys this long apart count as a pause
 
 

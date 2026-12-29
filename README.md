@@ -13,6 +13,8 @@ Adjust Taskwarrior from the terminal: one app, a tab for each subject.
   shows, and switch them on and off, several at once with `tw`
 - **UDAs**: every setting a UDA has or could have, the file and line it comes from, and what overrides
   what; make a new one
+- **Aliases**: every alias, what it comes to and where it is set, with what's wrong with it; make and change
+  them with a live preview
 
 It replaces `urgency-tweaker`, `theme-select` and `hook-ctrl`.
 Requires Taskwarrior 2.6.x and Python 3.8+.
@@ -28,12 +30,13 @@ tw-tweak themes 3 next        # run 'task next' once with theme 3
 tw-tweak reports list         # change the list report
 tw-tweak contexts home        # change the context home
 tw-tweak udas state           # every setting of the UDA state
+tw-tweak aliases agw          # what the alias agw comes to, and shows
 tw-tweak hooks                # hooks, scripts and includes; --dir PATH for another hooks folder
 ```
 
 From `tw`, all of these work as `tw tweak …`: `tw tweak`, `tw tweak hooks`, `tw tweak themes list`.
 
-`1` to `6` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
+`1` to `7` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
 about anything unsaved in any tab (on an app page, `Esc` goes back to the lists). `tweak-urgency`, `tweak-themes`, `tweak-hooks`
 and `tweak-reports` open one tab: they are for the `tw` keywords (`tw urgency`, `tw theme`, `tw hooks`, `tw report`) to run.
 
@@ -465,6 +468,36 @@ A `!` is worth a look: a line that another one overrides with a different value 
 setting task doesn't know (`uda.took.Label`), or an attribute your tasks have that nothing defines (`undefined`; `n`
 defines it). The same setting twice with the same value is fine, and only mentioned. `no type` is another program's
 settings under `uda.`, or a misspelled name.
+
+## Aliases
+
+Every alias, with its kind, what it stands for, and the file and line it comes from. Below, what it shows now.
+
+| Key | |
+|---|---|
+| `Enter` | change what it stands for, with a live preview; `Tab` completes attributes, projects, tags and reports |
+| `n`, `c` | new alias; new one from a copy of this |
+| `m`, `x` | move it to another file, remove it |
+| `E` | open its file in `$VISUAL` or `$EDITOR`, at the line |
+| `o` | show or hide the ones that are off |
+| `u`, `r`, `q` | undo the last change, reread, quit |
+
+Changes are written at once. The kinds: a `query` shows tasks, a `filter` has no command in it (so it goes with one,
+or with your default command), a `change` changes tasks, `shell` runs a program (`exec …`), and any other is a
+`command`. Only a `query` or `filter` is previewed, and a preview can't change a task.
+
+For the same columns with another filter, make an alias (`agw` = `edate.before:eoww agenda`); for other columns or
+another order, make a report; for more than that, a script, with `exec` in the alias. What you type after an alias
+goes after what it stands for.
+
+A `!` is worth a look: an alias that hides a command or report, comes back to itself, runs a program that isn't
+there, or overrides a different one. Two things task doesn't tell you: a setting (`rc.verbose:nothing`) in an alias
+does nothing, and an alias quoted as a whole is one word, so the command in it never runs.
+
+`off` ones are in a file in `~/.task/config` that nothing includes; `o` shows them. `c` makes one that works.
+
+**Task replaces an alias anywhere on the line**, not only at the start: with an alias `hot`, `task add buy hot sauce`
+isn't what you meant. Quote the description, or choose names that aren't words.
 
 ## Tests
 
