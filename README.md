@@ -40,6 +40,9 @@ From `tw`, all of these work as `tw tweak …`: `tw tweak`, `tw tweak hooks`, `t
 about anything unsaved in any tab (on an app page, `Esc` goes back to the lists). `tweak-urgency`, `tweak-themes`, `tweak-hooks`
 and `tweak-reports` open one tab: they are for the `tw` keywords (`tw urgency`, `tw theme`, `tw hooks`, `tw report`) to run.
 
+`?` opens what there is to read about the tab you are on, all of it on your own machine: its section of this guide
+(`?` again) or its place in Taskwarrior's man pages (`m`), and where you write filters, `man task` on those (`f`).
+
 ## Install
 
 With [awesome-taskwarrior](https://github.com/linuxcaffe/awesome-taskwarrior)'s `tw`:

@@ -13,7 +13,7 @@
 
 From tw, "tw tweak" is the same command: tw tweak hooks, tw tweak themes next.
 
-In the app a tab's number shows it. q quits, asking about anything unsaved in any tab.
+In the app a tab's number shows it, and ? opens what there is to read about it. q quits, asking about anything unsaved in any tab.
 """
 
 import curses
@@ -22,9 +22,10 @@ import os
 import sys
 from pathlib import Path
 
+import tw_docs
 from tw_tui import CP_HDR_DIM, CP_HDR_HL, CP_HEADER, Unavailable, run_curses
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 
 TABS = [("urgency", "Urgency"), ("themes", "Themes"), ("hooks", "Hooks"),
         ("reports", "Reports"), ("contexts", "Contexts"), ("udas", "UDAs"),
@@ -88,6 +89,7 @@ class Shell:
             attr = curses.color_pair(CP_HDR_HL if name == self.name else CP_HEADER)
             mark = " ✱" if name in self.screens and self.screens[name].pending else ""
             line += [(f" {i} {title}{mark} ", attr | bold), (" ", curses.color_pair(CP_HEADER))]
+        line.append((" ? docs ", curses.color_pair(CP_HDR_DIM)))
         self.screen.tabs = [line]
         self.screen.draw()
 
@@ -115,6 +117,9 @@ class Shell:
                 self.screen.idle()
             elif ord("1") <= key < ord("1") + len(TABS):
                 self.show(TABS[key - ord("1")][0])
+            elif key == ord("?"):
+                self.screen.message = tw_docs.show(self.scr, self.name)
+                self.screen.enter()
             elif self.screen.handle(key) is False and self.may_quit():
                 return
 
