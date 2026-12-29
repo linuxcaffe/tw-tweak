@@ -306,6 +306,7 @@ of the selected one's app; `↑2` or `↓2` in a list's title says how many of t
 | `u` | undo, as far back as when you opened the app |
 | `d`, `e` | all hooks off, or on (asks first; `u` puts back the ones that were off) |
 | `n` | open the next config with a new default waiting (see below) |
+| `o` | which file has the last word: the settings one file overrides in another (see below) |
 | `m` | move `.taskrc`'s includes to `~/.task/config/included.rc` (asks first; `local.rc` stays) |
 | `Tab` | next list |
 | `r`, `q` | reread, quit |
@@ -317,6 +318,18 @@ Changes are made at once: hooks and scripts by their executable bit, includes by
 the line. Hooks that are links to one file switch together, and the status bar says so. If
 `~/.task` is a git repo (gittw), git records the executable bit, so a hook switched off here is
 switched off on your other stations after a sync.
+
+### Overrides
+
+Taskwarrior reads the files in order, and of two that set one thing the last counts. So an app's file read after
+yours undoes what you set, without a word. An include that does is marked `! over 2 of yours`, and `o` lists every
+setting with two values: the ones where an app wins over you first, then those that are as they should be. `●` is the
+value that counts, `○` the ones that don't, each with its file and line. `e` opens yours in your editor, `E` the one
+that counts, `u` undoes the edit.
+
+Yours are `.taskrc`, `urgency.rc`, `reports.rc`, `indicators.rc`, `local.rc`, any file no app installed, and any
+include below a line starting `# Yours` in `included.rc`. To win, yours has to be read later: put it in
+`~/.task/local.rc`, or in a file below `# Yours`. `tw` 2.28.0 and later puts a new app's include above that line.
 
 ### The app page
 

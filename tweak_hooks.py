@@ -3,6 +3,7 @@
 Hooks and scripts are switched with their executable bit, includes by commenting the line
 out. Every change is made at once, and u takes it back.
 Enter opens the page of the app a file belongs to (AppPage; what it knows is in tw_app).
+o lists the settings one file overrides in another (OverridesPage in tweak_overrides).
 """
 
 import argparse
@@ -14,6 +15,7 @@ import subprocess
 from pathlib import Path
 
 import tw_app
+from tweak_overrides import OverridesPage, below_yours, find_overrides
 from tw_tui import (
     CP_ACTIVE, CP_BASE, CP_DIM, CP_HDR_DIM, CP_HDR_WARN, CP_HEADER, CP_SELECTED, CP_TITLE,
     CP_WARN, Tab, Unavailable, ask_key, draw_frame, draw_header, draw_status, get_taskrc,
@@ -799,6 +801,7 @@ class HooksScreen(Tab):
         self.taskrc, self.included = taskrc, included
         self.base = included.parent.parent
         self.page, self.infos = None, {}    # the app page when open; tw -i answers by app
+        self.listing = None                 # the overrides page when open
         self.hooks, self.scripts, self.includes = Panel("Hooks"), Panel("Scripts"), Panel("Includes")
         self.panels = [self.hooks, self.scripts, self.includes]
         self.focus = self.hooks
@@ -820,6 +823,12 @@ class HooksScreen(Tab):
         self.scripts.set(load_programs(self.scripts_dir))
         self.includes.set([row for path, items in load_includes(self.taskrc)
                            for row in (rc_path(path), *items)])
+        yours = {i.target for i in self.includes.items if i.on and below_yours(i.source, i.line_no)}
+        self.overrides = find_overrides(rc_lines(self.taskrc), apps, yours)
+        self.beats = {}                     # path → how many settings of yours it wins over
+        for o in self.overrides:
+            if o.wrong:
+                self.beats[o.wins.path] = self.beats.get(o.wins.path, 0) + 1
         self.apps = {}                      # path → (app, version)
         for path in {self.path(i) for p in self.panels for i in p.items}:
             app = tw_app.find_app(path, apps)
@@ -827,6 +836,8 @@ class HooksScreen(Tab):
                 self.apps[path] = app, apps[app][0]
         if self.page:
             self.page.reload()
+        if self.listing:
+            self.listing.reload()
 
     @staticmethod
     def path(item):
@@ -879,6 +890,8 @@ class HooksScreen(Tab):
                      (f"  line {item.line_no + 1} of {rc_path(item.source)}", D)]
             if item.missing:
                 segs.append(("  no such file", WN))
+            if item.on and self.beats.get(item.target):
+                segs.append((f"  wins over {self.beats[item.target]} of your settings: o", WN))
         return segs
 
     def draw(self):
@@ -888,6 +901,9 @@ class HooksScreen(Tab):
         self.top = len(self.tabs) + 2
         if self.page:
             self.page.draw(self.top, self.tabs)
+            return
+        if self.listing:
+            self.listing.draw(self.top, self.tabs)
             return
         draw_header(scr, [*self.tabs, self.header()])
         if w >= HOOKS_W + SCRIPTS_W + INCLUDES_MIN_W:
@@ -909,6 +925,8 @@ class HooksScreen(Tab):
             bar = "  Space on/off  Enter app page" + \
                   ("  d all off  e all on" if self.focus is self.hooks else "") + \
                   ("  m move .taskrc's to included.rc" if self.focus is self.includes else "") + \
+                  (f"  o overrides ({sum(self.beats.values())} of yours)" if self.beats else
+                   "  o overrides" if self.focus is self.includes else "") + \
                   (f"  n new defaults ({len(self.new)})" if self.new else "") + \
                   (f"  u undo {self.undo[-1][0]}" if self.undo else "") + "  Tab panel  r reread  q quit"
         draw_status(scr, bar)
@@ -949,14 +967,16 @@ class HooksScreen(Tab):
                 text = text.ljust(width)
             else:
                 attr = curses.color_pair(CP_WARN if broken and (row.on or isinstance(row, Program)) else
-                                         CP_ACTIVE if row.on else CP_DIM)
+                                         CP_WARN if isinstance(row, Include) and row.on and self.beats.get(row.target)
+                                         else CP_ACTIVE if row.on else CP_DIM)
             put(self.scr, y, x, text, attr, width)
             if self.related(row):
                 put(self.scr, y, x, "▌", curses.color_pair(CP_TITLE) | curses.A_BOLD, width)
 
     def name(self, row):
         if isinstance(row, Include):
-            return rc_path(row.target) + ("  + new default" if any(n.target == row.target for n in self.new) else "")
+            beats = self.beats.get(row.target) if row.on else 0
+            return rc_path(row.target) + (f"  ! over {beats} of yours" if beats else "") + ("  + new default" if any(n.target == row.target for n in self.new) else "")
         name = row.name
         if row.event != OTHER and name[len(row.event):len(row.event) + 1] in ("_", "-", "."):
             name = name[len(row.event) + 1:]        # the heading says the event
@@ -1053,8 +1073,21 @@ class HooksScreen(Tab):
         self.page = AppPage(self, target)
         self.page.select(tw_app.new_path(target))
 
+    def edited(self, path, before, after):
+        """After an rc file was edited from the overrides page: its undo, and whether task still reads it."""
+        self.undo.append((f"edit of {path.name}", put_back(path, before, after)))
+        self.reload()
+        problem = tw_app.config_error()
+        self.message = f"Taskwarrior can't read its config now: {problem}   u undoes the edit" if problem \
+            else f"{path.name} saved"
+
     def handle(self, key):
         self.message = ""
+        if self.listing:
+            going = self.listing.handle(key)
+            if going is None:
+                self.listing = None
+            return going is not False
         if self.page:
             going = self.page.handle(key)
             if going is None:
@@ -1078,6 +1111,9 @@ class HooksScreen(Tab):
             self.open_page()
         elif key == ord("n"):
             self.open_new()
+        elif key == ord("o"):
+            item = self.includes.item if self.focus is self.includes else None
+            self.listing = OverridesPage(self, item and item.target)
         elif key in (ord("d"), ord("e")) and self.focus is self.hooks:
             self.switch_all(key == ord("e"))
         elif key == ord("m") and self.focus is self.includes:
