@@ -327,8 +327,7 @@ setting with two values: the ones where an app wins over you first, then those t
 value that counts, `○` the ones that don't, each with its file and line. `e` opens yours in your editor, `E` the one
 that counts, `u` undoes the edit.
 
-Yours are `.taskrc`, `urgency.rc`, `reports.rc`, `indicators.rc`, `local.rc`, any file no app installed, and any
-include below a line starting `# Yours` in `included.rc`. `tw --includes` (2.29.0) makes yours win for good: it moves
+Yours are `.taskrc`, `urgency.rc`, `reports.rc`, `indicators.rc`, `local.rc`, and any file no app installed. `tw --includes` (2.29.0) makes yours win for good: it moves
 the apps' includes to `~/.task/config/apps.rc`, which `.taskrc` reads first, and every update keeps them there. An
 include switched off stays in `apps.rc`, off.
 

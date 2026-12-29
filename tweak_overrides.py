@@ -6,7 +6,6 @@ you set, without a word. This finds each setting that two files give different v
 
 import curses
 import os
-import re
 
 import tw_app
 from tw_tui import (
@@ -14,17 +13,8 @@ from tw_tui import (
     draw_frame, draw_header, draw_status, pad, put, rc_path, run_editor, scroll_to)
 
 # Yours, though tw's manifest may list one under an app (tw-tweak installs urgency.rc). tw 2.29.0 has the
-# same list and the same line: it includes every other app config from apps.rc, read before all of yours.
+# same list: it includes every other app config from apps.rc, read before all of yours.
 YOUR_RCS = ("urgency.rc", "reports.rc", "indicators.rc", "local.rc")
-_YOURS_RE = re.compile(r"^#\s*yours\b", re.I)
-
-
-def below_yours(source, line_no):
-    """Whether an include comes after a line starting `# Yours`: read last because you said so."""
-    try:
-        return any(map(_YOURS_RE.match, source.read_text().splitlines()[:line_no]))
-    except (OSError, UnicodeDecodeError):
-        return False
 
 
 class Line:
@@ -55,16 +45,15 @@ def from_difference(o, width):
     return {l: ("…" if cut else "") + l.value[cut:] for l in (o.wins, *o.loses)}
 
 
-def find_overrides(lines, apps, yours=()):
-    """[Override], an app's over yours first. lines: rc_lines(); apps: tw_app.app_files(); yours: files that
-    count as yours, whichever app they belong to."""
+def find_overrides(lines, apps):
+    """[Override], an app's over yours first. lines: rc_lines(); apps: tw_app.app_files()."""
     whose, found = {}, {}
     for path, i, text in lines:
         name, eq, value = text[i].partition("#")[0].partition("=")
         if not eq or not name.strip():
             continue
         if path not in whose:
-            mine = path in yours or path.name in YOUR_RCS
+            mine = path.name in YOUR_RCS
             whose[path] = "" if mine else "theme" if path.suffix == ".theme" else tw_app.find_app(path, apps) or ""
         found.setdefault(name.strip(), []).append(Line(path, i, value.strip(), whose[path]))
     result = [Override(name, at) for name, at in found.items() if len(at) > 1]

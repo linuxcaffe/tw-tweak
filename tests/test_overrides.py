@@ -63,13 +63,6 @@ def test_the_wrong_ones_come_first(home):
     assert [o.wrong for o in screen(home).overrides] == [True, False]
 
 
-def test_below_the_yours_line_an_apps_file_counts_as_yours(home):
-    order(home, "urgency", "# Yours: read last", "need")
-    assert not any(o.wrong for o in screen(home).overrides)
-    order(home, "urgency", "# these are not yours", "need")
-    assert any(o.wrong for o in screen(home).overrides)
-
-
 def test_a_theme_over_your_color(home):
     (home / ".task/config/x.theme").write_text("color.due=red\n")
     (home / ".taskrc").write_text((home / ".taskrc").read_text() + "color.due=blue\ninclude ~/.task/config/x.theme\n")

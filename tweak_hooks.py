@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 import tw_app
-from tweak_overrides import OverridesPage, below_yours, find_overrides
+from tweak_overrides import OverridesPage, find_overrides
 from tw_tui import (
     CP_ACTIVE, CP_BASE, CP_DIM, CP_HDR_DIM, CP_HDR_WARN, CP_HEADER, CP_SELECTED, CP_TITLE,
     CP_WARN, Tab, Unavailable, ask_key, draw_frame, draw_header, draw_status, get_taskrc,
@@ -823,8 +823,7 @@ class HooksScreen(Tab):
         self.scripts.set(load_programs(self.scripts_dir))
         self.includes.set([row for path, items in load_includes(self.taskrc)
                            for row in (rc_path(path), *items)])
-        yours = {i.target for i in self.includes.items if i.on and below_yours(i.source, i.line_no)}
-        self.overrides = find_overrides(rc_lines(self.taskrc), apps, yours)
+        self.overrides = find_overrides(rc_lines(self.taskrc), apps)
         self.beats = {}                     # path → how many settings of yours it wins over
         for o in self.overrides:
             if o.wrong:
