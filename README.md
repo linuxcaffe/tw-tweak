@@ -499,8 +499,9 @@ does nothing, and an alias quoted as a whole is one word, so the command in it n
 
 `off` ones are in a file in `~/.task/config` that nothing includes; `o` shows them. `c` makes one that works.
 
-**Task replaces an alias anywhere on the line**, not only at the start: with an alias `hot`, `task add buy hot sauce`
-isn't what you meant. Quote the description, or choose names that aren't words.
+**Task replaces an alias anywhere on the line**, not only at the start: with an alias `shop` for a filter,
+`task add go to the shop` makes a task called "go to the". Task gives no warning. Choose names you wouldn't use in a task
+(`shp`, say), or put `--` before the text, which task then takes as it is: `task add +test -- go to the shop`.
 
 ## Tests
 

@@ -297,7 +297,7 @@ class AliasesScreen(Tab):
         elif not a.line:
             out.append("task's own default; Enter puts yours in .taskrc")
         if a.name.isalpha() and not a.off:
-            out.append(f"task replaces the word {a.name} anywhere, in a description too, unless it is quoted with others")
+            out.append(f"task replaces the word {a.name} anywhere, in a description too, unless you put -- before the text: task add +tag -- …")
         return [part for text in out for part in wrap_text(text, self.scr.getmaxyx()[1] - 3)]
 
     def header(self):
@@ -458,7 +458,7 @@ class AliasesScreen(Tab):
             self.write(f"{a.name} set in {self.taskrc.name}", self.insert(a.name, value, self.taskrc, {}))
 
     def new(self, name="", value=""):
-        name = self.ask(" name for a new alias: ", name)
+        name = self.ask(" name for a new alias (best not a word you'd use in a task): ", name)
         if not name:
             return
         self.message = self.name_problem(name)
