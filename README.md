@@ -395,18 +395,20 @@ replaces the second) and which theme it shows in, with "its own" if the Themes t
 
 A column with the format `indicator` shows a symbol: `user.indicator`, `tags.indicator`, `depends.indicator`,
 `recur.indicator`, and `start.active`. `i` on such a column, in any format, lists its symbols: for one of your own
-columns (UDAs), one for any value and one for each value your tasks have, with the file and line that sets it.
+columns (UDAs), one for any value and one for each value your tasks have, with the file and line that sets it. For
+`tags`, one for each tag of your open tasks: 🚗 for `car` is `tag.car.indicator=🚗`, and tags without one share the `+`.
+The tag itself stays `car`, so nothing changes in your filters and contexts.
 
 | Key | |
 |---|---|
-| `Enter` | pick a symbol: type a word (`money`, `phone`) or the symbol itself, arrows move, `Enter` takes it |
+| `Enter` | pick a symbol: type a word (`money`, `phone`) or the symbol itself, arrows move, `Enter` takes it. When no name has your words, bits of them do: `grn hart` |
 | `x` | no symbol |
-| `a` | a value that no task has yet |
+| `a` | a value, or a tag, that no task has yet |
 | `u`, `w`, `Esc` | undo, write, back to the report |
 
 The preview shows the symbol under the cursor. A symbol is changed in the file that sets it, and a new one goes in
 `~/.task/config/indicators.rc`. The picker has only emoji that are one character, two columns wide, since joined ones put a report's
-columns out of line; you can still paste others. Symbols per value need Taskwarrior 2.7: 2.6 shows the one for any value.
+columns out of line; you can still paste others. Symbols per value or tag need Taskwarrior 2.7: 2.6 shows the one for any.
 
 ## Contexts
 

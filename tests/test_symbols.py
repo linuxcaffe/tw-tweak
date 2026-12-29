@@ -1,6 +1,9 @@
 """Symbols for columns: what is written is what Taskwarrior's report then shows."""
+import ast
 import curses
 import subprocess
+import unicodedata
+from pathlib import Path
 
 import pytest
 
@@ -87,13 +90,43 @@ def test_taskwarriors_own_columns(user, monkeypatch):
     s.handle(ESC)
     press(s, "a", text="tags.indicator", monkeypatch=monkeypatch)
     press(s, "i")
-    assert s.page.rows == [""] and s.symbols.get("tag.indicator") == "+"
+    assert s.page.rows == ["", "x"] and s.symbols.get("tag.indicator") == "+"
     s.handle(ENTER)
     press(s, "w")
     assert any("★" in l for l in run("mylist"))
     press(s, "x", "w")
     assert s.message == "symbols written" and s.symbols.get("tag.indicator") == "+"
     assert not any("★" in l for l in run("mylist"))
+
+
+def test_a_symbol_for_a_tag(user, monkeypatch):
+    for words in (["1", "modify", "+car", "+zoo"], ["add", "+old", "--", "gone"], ["+old", "done"], ["add", "+Bug", "wait:someday", "--", "later"]):
+        subprocess.run(["task", "rc.confirmation=no", *words], check=True, capture_output=True)
+    s = opened(monkeypatch, "car", ENTER, "lady", ENTER)
+    s.handle(ESC)
+    press(s, "a", text="tags.indicator", monkeypatch=monkeypatch)
+    press(s, "i")
+    assert s.page.rows == ["", "Bug", "car", "zoo"], "the tags of open tasks, waiting ones too"
+    row(s, "car")
+    s.handle(ENTER)
+    assert s.symbols.changes == {"tag.car.indicator": "🚗"} and "rc.tag.car.indicator=🚗" in s.overrides()
+    monkeypatch.setattr(ts, "line_edit", lambda *a: " +moth ")
+    press(s, "a")
+    assert s.page.rows[s.page.at] == "moth"
+    s.handle(ENTER)
+    monkeypatch.setattr(ts, "line_edit", lambda *a: "two tags")
+    press(s, "a")
+    assert s.message == "one tag at a time" and "two tags" not in s.page.rows
+    press(s, "w")
+    text = (user / ".task/config/indicators.rc").read_text()
+    assert not s.pending and "not in effect" not in s.message and "\ntag.car.indicator=🚗\n" in text and "\ntag.moth.indicator=🐞\n" in text
+    if not s.page.old_task:
+        assert any("🚗+" in l for l in run("mylist"))
+    s.page.reload()
+    assert s.page.rows == ["", "car", "moth", "Bug", "zoo"], "those with a symbol first"
+    row(s, "car")
+    press(s, "x", "w")
+    assert "tag.car" not in (user / ".task/config/indicators.rc").read_text()
 
 
 def test_a_column_without_symbols(user, monkeypatch):
@@ -153,6 +186,22 @@ def test_search():
     found = [c for c, _ in ts.all_symbols()]
     assert len(found) == len(set(found)) and all(tw_tui.cells(c) in (1, 2) for c in found)
     assert all(name for _, name in ts.all_symbols())
+
+
+def test_search_loosely():
+    assert ts.search("grn hart")[0] == ("💚", "green heart")
+    assert ts.search("car")[0][0] == "🚗" and all("car" in name for _, name in ts.search("car")[:-1])
+    assert ts.search("zq") == [("zq", "as typed")], "two letters aren't enough to guess"
+
+
+def test_the_same_words_as_moji():
+    """moji (tw-wikitags) has a copy of HANDY's emoji: each app can be installed alone"""
+    moji = Path(__file__).resolve().parents[2] / "tw-wikitags-hook/moji"
+    if not moji.exists():
+        pytest.skip("no tw-wikitags-hook beside this folder")
+    text = moji.read_text(encoding="utf-8")
+    theirs = ast.literal_eval(text.split("\nHANDY = ", 1)[1].split("\n}", 1)[0] + "}")
+    assert theirs == {c: w for c, w in ts.HANDY.items() if w and unicodedata.east_asian_width(c) == "W"}
 
 
 def test_where_a_report_is_set(user):

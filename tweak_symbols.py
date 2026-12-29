@@ -18,7 +18,8 @@ BUILT_IN = {"start": ("active.indicator", "*"), "tags": ("tag.indicator", "+"),
             "depends": ("dependency.indicator", "D"), "recur": ("recurrence.indicator", "R")}
 DEFAULTS = dict(BUILT_IN.values())
 HEADER = ("# Symbols that columns such as user.indicator show, written by tw-tweak.\n"
-          "# uda.NAME.indicator is for any value, uda.NAME.VALUE.indicator for that one.\n\n")
+          "# uda.NAME.indicator is for any value, uda.NAME.VALUE.indicator for that one;\n"
+          "# tag.TAG.indicator is for one tag, tag.indicator for the others.\n\n")
 SAFE = ("rc.gc=off", "rc.recurrence=no")
 
 # ──────────────────────────────────────────────────────────────
@@ -29,7 +30,7 @@ SAFE = ("rc.gc=off", "rc.recurrence=no")
 HANDY = {
     "👤": "person user who", "👥": "people group team", "🧑": "person", "👶": "baby kid child", "👪": "family",
     "🤖": "bot ai claude", "🐱": "pet", "🐶": "pet", "🦫": "", "🏠": "home", "🏢": "work office", "🏫": "school",
-    "🏥": "doctor health", "🏦": "money", "🛒": "shop buy groceries", "🚗": "drive travel", "🚲": "bike",
+    "🏥": "doctor health", "🏦": "money", "🛒": "shop buy groceries", "🚗": "car drive travel", "🚲": "bike",
     "🚌": "transit", "📅": "date due plan", "📆": "date", "⏰": "alarm time reminder", "⏳": "wait waiting", "⌛": "late",
     "🕘": "time", "🔁": "recur again", "🔔": "remind alert", "🔥": "urgent hot", "🚨": "urgent alert", "❗": "important",
     "❓": "question", "⭐": "favorite star", "🚩": "flag", "📌": "pin", "🔒": "private blocked", "🔗": "link depends",
@@ -64,15 +65,32 @@ def problem(symbol):
     return "" if cells(symbol) <= 4 else "a symbol is 4 columns at most"
 
 
+def loosely(typed, name):
+    """How far a word typed is from a word of the name with the same first letter and the others in
+    order (hart, heart: 1), or None. Under three letters anything would match."""
+    if len(typed) < 3:
+        return None
+    far = []
+    for word in name.split():
+        rest = iter(word)
+        if word[0] == typed[0] and all(letter in rest for letter in typed):
+            far.append(len(word) - len(typed))
+    return min(far, default=None)
+
+
 def search(query, used=()):
-    """[(symbol, name)] for the words typed: each starts a word of the name. What was typed is
-    offered itself too, last, so that a letter or a pasted emoji can be used."""
+    """[(symbol, name)] for the words typed: each starts a word of the name, or if there's none, is
+    loosely one (grn hart), the closest first. What was typed is offered itself too, last, so that a
+    letter or a pasted emoji can be used."""
     words = query.lower().split()
     names = dict(all_symbols())
     if not words:
         first = list(dict.fromkeys(used))
         return [(c, names.get(c, "in use")) for c in first] + [e for e in all_symbols() if e[0] not in first]
     found = [e for e in all_symbols() if all(any(n.startswith(w) for n in e[1].split()) for w in words)]
+    if not found:
+        far = [([loosely(w, e[1]) for w in words], e) for e in all_symbols()]
+        found = [e for _, e in sorted(((sum(f), e) for f, e in far if None not in f), key=lambda x: x[0])]
     typed = query.strip()
     if not problem(typed) and typed not in [c for c, _ in found]:
         found.append((typed, "as typed"))
@@ -111,6 +129,8 @@ class Symbols:
 
     def key(self, name, value=""):
         """The setting for a column's value, '' being any; None when the column has no symbol."""
+        if name == "tags" and value:
+            return f"tag.{value}.indicator"
         if name in BUILT_IN:
             return BUILT_IN[name][0]
         if name in self.udas:
@@ -121,14 +141,19 @@ class Symbols:
         return self.changes.get(key, self.saved.get(key, "")) or DEFAULTS.get(key, "")
 
     def values(self, name):
-        """The values of a UDA: with a symbol of their own, then what the tasks and the rc files have."""
-        if self.udas.get(name) is None or name in BUILT_IN:
+        """The values of a UDA: with a symbol of their own, then what the tasks and the rc files have.
+        For tags: those with a symbol, then those of open tasks."""
+        if name != "tags" and (name in BUILT_IN or self.udas.get(name) is None):
             return []
-        start, end = f"uda.{name}.", ".indicator"
+        start, end = "tag." if name == "tags" else f"uda.{name}.", ".indicator"
         own = [k[len(start):-len(end)] for k in {**self.saved, **self.changes}
                if k.startswith(start) and len(k) > len(start) + len(end) - 1]
-        there = [*self.listed.get(name, []), *sorted(task_lines(*SAFE, "_unique", name))] \
-            if self.udas[name] == "string" else []
+        if name == "tags":
+            sets = task_lines(*SAFE, "rc.context=none", "(status:pending or status:waiting)", "_unique", "tags")
+            there = sorted({tag for tags in sets for tag in tags.split(",")}, key=str.lower)
+        else:
+            there = [*self.listed.get(name, []), *sorted(task_lines(*SAFE, "_unique", name))] \
+                if self.udas[name] == "string" else []
         return [v for v in dict.fromkeys([*own, *there]) if v and not set("=#") & set(v)]
 
     def put(self, key, symbol):
@@ -175,6 +200,7 @@ class Symbols:
 class SymbolPage:
     def __init__(self, host, name):
         self.host, self.symbols, self.name = host, host.symbols, name
+        self.valued = name == "tags" or name not in BUILT_IN    # its values can have symbols
         self.at = self.scroll = 0
         self.picking = None                 # (what was typed, what was found, which one) while picking
         self.extra = []                     # values typed here
@@ -212,8 +238,8 @@ class SymbolPage:
                 "Taskwarrior's own" if key in DEFAULTS else "" if symbol else \
                 "none: shows as a letter" if not value else "none of its own"
             if value and self.old_task and symbol:
-                note += "  (Taskwarrior 2.6 shows only the one for any value)"
-            label = value or ("its symbol" if self.name in BUILT_IN else "any value")
+                note += f"  (Taskwarrior 2.6 shows only the one for any {'tag' if self.name == 'tags' else 'value'})"
+            label = value or ("any other tag" if self.name == "tags" else "any value" if self.valued else "its symbol")
             attr = curses.color_pair(CP_SELECTED) | curses.A_BOLD if i == self.at else curses.color_pair(CP_BASE)
             put(self.host.scr, y + i - self.scroll, 0, pad(f" {label}", name_w) + pad(symbol, 6), attr)
             put(self.host.scr, y + i - self.scroll, name_w + 8, note,
@@ -232,7 +258,7 @@ class SymbolPage:
     def keys(self):
         if self.picking:
             return f"type a name, or the symbol itself: {self.picking[0]}▏   arrows move  Enter use it  Esc back"
-        return "Enter pick a symbol  x none" + ("  a another value" if self.name not in BUILT_IN else "") + \
+        return "Enter pick a symbol  x none" + (f"  a another {'tag' if self.name == 'tags' else 'value'}" if self.valued else "") + \
             "  u undo  w write  Esc back"
 
     # ── picking ──
@@ -296,7 +322,7 @@ class SymbolPage:
                 s.put(self.key, "")
             else:
                 host.message = "no symbol set here"
-        elif key == ord("a") and self.name not in BUILT_IN:
+        elif key == ord("a") and self.valued:
             self.add_value()
         elif key == ord("u"):
             if s.undo:
@@ -306,8 +332,15 @@ class SymbolPage:
         return True
 
     def add_value(self):
-        text = line_edit(self.host.scr, self.host.scr.getmaxyx()[0] - 1, f" symbol for which {self.name}: ")
+        tags = self.name == "tags"
+        text = line_edit(self.host.scr, self.host.scr.getmaxyx()[0] - 1,
+                         f" symbol for which {'tag' if tags else self.name}: ")
         text = (text or "").strip()
+        if tags:
+            text = text.lstrip("+")
+            if " " in text:
+                self.host.message = "one tag at a time"
+                return
         if not text:
             return
         if set("=#") & set(text):
