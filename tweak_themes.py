@@ -3,6 +3,7 @@ and give a report a theme of its own (theme-wrap.py switches those around each t
 
 import argparse
 import curses
+import importlib.util
 import os
 import re
 import subprocess
@@ -209,8 +210,30 @@ _THEME_LINE_RE = re.compile(
     r'|\s*include\s+\S+themes\.rc'        # themes.rc delegation line
 )
 
+_spec = importlib.util.spec_from_file_location('theme_wrap', Path(__file__).resolve().parent / 'theme-wrap.py')
+theme_wrap = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(theme_wrap)
+
+
 def _make_preview_rc(taskrc, theme_path):
-    """Write a temp TASKRC with all theme/themes.rc includes replaced by theme_path."""
+    """Write a temp TASKRC with theme_path as the only theme, wherever themes.rc is included from: any other
+    left in would show through where theme_path sets nothing."""
+    theme_wrap.THEMES_RC = THEMES_RC
+    active = get_active_theme(THEMES_RC)
+    text = theme_wrap.themed_taskrc(taskrc, theme_path)
+    if text is None and active and active.resolve() == theme_path.resolve() \
+            and theme_wrap.themed_taskrc(taskrc, Path('no.theme')):
+        text = f'include {taskrc}\n'            # it is the default theme already
+    if text is None:
+        text = _swap_in_taskrc(taskrc, theme_path)
+    tmp = tempfile.NamedTemporaryFile(mode='w', suffix='.taskrc', delete=False)
+    tmp.write(text)
+    tmp.close()
+    return tmp.name
+
+
+def _swap_in_taskrc(taskrc, theme_path):
+    """The text of a taskrc that doesn't lead to themes.rc, its own theme includes replaced by theme_path."""
     lines = taskrc.read_text().splitlines(keepends=True)
     new_lines = []
     injected = False
@@ -224,10 +247,7 @@ def _make_preview_rc(taskrc, theme_path):
             new_lines.append(line)
     if not injected:
         new_lines.append(f'include {theme_path}\n')
-    tmp = tempfile.NamedTemporaryFile(mode='w', suffix='.taskrc', delete=False)
-    tmp.write(''.join(new_lines))
-    tmp.close()
-    return tmp.name
+    return ''.join(new_lines)
 
 
 def get_preview(taskrc, theme_path, report, cols, rows=40, prec_override=None,

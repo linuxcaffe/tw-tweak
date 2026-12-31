@@ -25,7 +25,7 @@ from pathlib import Path
 import tw_docs
 from tw_tui import CP_HDR_DIM, CP_HDR_HL, CP_HEADER, Unavailable, run_curses
 
-VERSION = "1.11.2"
+VERSION = "1.11.3"
 
 TABS = [("urgency", "Urgency"), ("themes", "Themes"), ("hooks", "Hooks"),
         ("reports", "Reports"), ("contexts", "Contexts"), ("udas", "UDAs"),

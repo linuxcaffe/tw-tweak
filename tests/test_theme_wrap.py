@@ -114,3 +114,29 @@ def test_not_in_a_folder_others_can_write(home):
     folder.mkdir()
     folder.chmod(0o777)
     assert wrap(home, "list") is None and "private" in ERR[0]
+
+
+@pytest.mark.parametrize("theme,overdue,due", [("two", "green", None), ("one", "red", "blue")])
+def test_a_preview_shows_only_its_own_theme(home, monkeypatch, theme, overdue, due):
+    """themes.rc is often included from included.rc: the default theme (one) must not show through another."""
+    import tweak_themes
+    monkeypatch.setattr(tweak_themes, "THEMES_RC", home / ".task/config/themes.rc")
+    default = get(os.devnull, "color.due")
+    rc = tweak_themes._make_preview_rc(home / ".taskrc", home / f".task/themes/{theme}.theme")
+    try:
+        assert (get(rc, "color.overdue"), get(rc, "color.due")) == (overdue, due or default)
+        assert get(rc, "color.tagged") == "yellow" and get(rc, "color.active") == "cyan"        # and all the rest
+    finally:
+        os.unlink(rc)
+
+
+def test_a_preview_without_themes_rc(home, monkeypatch):
+    """A .taskrc that includes a theme itself, from before themes.rc."""
+    import tweak_themes
+    monkeypatch.setattr(tweak_themes, "THEMES_RC", home / "none.rc")
+    (home / ".taskrc").write_text(f"data.location={home}/.task\ninclude {home}/.task/themes/one.theme\ncolor.active=cyan\n")
+    rc = tweak_themes._make_preview_rc(home / ".taskrc", home / ".task/themes/two.theme")
+    try:
+        assert get(rc, "color.overdue") == "green" and get(rc, "color.due") != "blue" and get(rc, "color.active") == "cyan"
+    finally:
+        os.unlink(rc)
