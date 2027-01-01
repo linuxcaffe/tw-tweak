@@ -99,7 +99,7 @@ converts them, and they start to count.
 
 ## Themes
 
-![The Themes tab: a blocked task is hard to read until its color rule moves above due; then the other themes flash by, and one is kept for every report](images/tw-tweak-themes.webp)
+![The Themes tab: a blocked task is hard to read until its color rule moves above due; then the other themes flash by, one is kept, and the active task gets a color of its own](images/tw-tweak-themes.webp)
 
 **Display**
 
@@ -298,6 +298,8 @@ Themes are discovered in this order (first match wins for duplicate names):
 
 ## Hooks
 
+![The Hooks tab: a hook is switched off and on again, then the page of an app shows its readme, its code and its settings, which open in your editor](images/tw-tweak-hooks.webp)
+
 Three lists: the hooks, in the order Taskwarrior runs them; the scripts in `~/.task/scripts`; and
 the `include` lines of `.taskrc` and of the files it includes. In a narrow terminal one shows at a
 time. `●` is on, `○` off, `✗` a file that isn't there, `→` a link. A bar `▌` marks the other files
@@ -380,6 +382,8 @@ Only configs can be edited: an update replaces the rest. Files the app writes as
 
 ## Reports
 
+![The Reports tab: an Effort column is added and moved to the front, tags and dates go through their styles, and a filter leaves only the quick jobs](images/tw-tweak-reports.webp)
+
 Pick a report on the left, change its columns in the middle and its filter, sort, description and
 context on the right. The preview below is the report as `tw` would show it, in its own theme and at
 your terminal's width, with your unsaved changes in it.
@@ -435,6 +439,8 @@ columns out of line; you can still paste others. Symbols per value or tag need T
 
 ## Contexts
 
+![The Contexts tab: each context shows its tasks, a new one for quick jobs is made, and with that and home both on, three tasks are left](images/tw-tweak-contexts.webp)
+
 On the left your contexts, each with the number of pending tasks it shows and the file it is defined
 in: `●` is on, `✱` not written yet, `✗` to be removed; `!` for a number is a filter task can't use. On
 the right the selected one's filter, its defaults, and where it is defined: file, line and app. Below,
@@ -469,6 +475,8 @@ in the set, and the set is rebuilt. Without `tw`, `Space` switches from one cont
 
 ## UDAs
 
+![The UDAs tab: every field of your own and its settings, a new one for who can help, and its next setting, ready to fill in, in your editor](images/tw-tweak-udas.webp)
+
 On the left your user defined attributes, with their type and how many tasks have them. On the right every
 setting the selected one has or could have: its definition, urgency and color, then the same for each of its
 values. Beside each is the file and line it comes from; dim ones aren't set. Below, what the setting does.
@@ -490,6 +498,8 @@ defines it). The same setting twice with the same value is fine, and only mentio
 settings under `uda.`, or a misspelled name.
 
 ## Aliases
+
+![The Aliases tab: what each alias stands for and shows, and a new one, qq, that lists the quick jobs at the prompt](images/tw-tweak-aliases.webp)
 
 Every alias, with its kind, what it stands for, and the file and line it comes from. Below, what it shows now.
 
