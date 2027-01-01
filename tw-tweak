@@ -26,7 +26,7 @@ import tw_docs
 from tw_tui import (CP_HDR_DIM, CP_HDR_HL, CP_HEADER, TAPPED, Unavailable, area, read_key, run_curses,
                     wrap_segments)
 
-VERSION = "1.11.4"
+VERSION = "1.12.0"
 
 TABS = [("urgency", "Urgency"), ("themes", "Themes"), ("hooks", "Hooks"),
         ("reports", "Reports"), ("contexts", "Contexts"), ("udas", "UDAs"),
