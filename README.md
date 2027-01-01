@@ -64,6 +64,8 @@ themes stay as they are, and tw-tweak uses them.
 
 ## Urgency
 
+![The Urgency tab: due dates count for less and started tasks for more, then each tag gets its own weight, and the most urgent task changes from the plumber to the guitar strings](images/tw-tweak-urgency.webp)
+
 Pick a subset on the left, then give its values a coefficient. The number beside a value is how
 many pending or waiting tasks it touches. Changes go to `~/.task/config/urgency.rc`, which must be
 included from `.taskrc` (`tw -I` sees to that).
@@ -96,6 +98,8 @@ Only the settings you change are written; other lines in the file stay as they a
 converts them, and they start to count.
 
 ## Themes
+
+![The Themes tab: a blocked task is hard to read until its color rule moves above due; then the other themes flash by, and one is kept for every report](images/tw-tweak-themes.webp)
 
 **Display**
 

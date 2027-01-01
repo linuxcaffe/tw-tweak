@@ -254,3 +254,14 @@ def test_tui_with_task_panel(tui, ut, size):
     code, out = tui([b"\t", RIGHT, b"]", b"i", b"i", b"q", b"d"], size=size)
     assert code == 0
     assert ("Most urgent task" in out) == (size[1] >= 106)
+
+
+def test_task_panel_is_as_wide_as_task_info_needs(ut):
+    """task info can't be narrower than a UUID and its label: in less, lines were cut off at the edge."""
+    add("project:home", "--", "Call the plumber about the dripping kitchen tap")
+    s = screen(ut)
+    s.info_w = ut.INFO_W[0]
+    s.idle()
+    lines = [ut._ANSI_RE.sub("", l).rstrip() for l in s.info[0] + s.info[1]]
+    assert max(map(len, lines)) <= s.info_w - 2
+    assert ut.LEFT_W[0] + 2 + ut.VALUES_MIN_W + ut.INFO_W[0] == 106     # as the README says

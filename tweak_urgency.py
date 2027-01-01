@@ -413,9 +413,9 @@ class Model:
 
 BAR_CHAR = "▅"
 AXIS_CHAR = "│"
-LEFT_W = 20         # subsets panel
-VALUES_MIN_W = 44   # the task panel leaves the values at least this
-INFO_W = (40, 72)   # task panel, at least and at most
+LEFT_W = (14, 20)   # subsets panel, at least and at most
+VALUES_MIN_W = 40   # the task panel leaves the values at least this
+INFO_W = (50, 72)   # task panel, at least and at most; task info can't be narrower than 48, a UUID and its label
 STEP = 1.0
 FINE_STEP = 0.1
 
@@ -466,6 +466,10 @@ class UrgencyScreen(Tab):
     @property
     def subset(self):
         return self.subsets[self.sub]
+
+    @property
+    def left_w(self):
+        return min(LEFT_W[1], max(LEFT_W[0], *(len(s.title) + 2 for s in self.subsets)))
 
     def key(self):
         return self.subset.key(self.rows[self.cursor][0]) if self.rows else None
@@ -529,10 +533,11 @@ class UrgencyScreen(Tab):
             header.append((f"  ✱ {len(self.coeffs.pending)} unsaved", WN | curses.A_BOLD))
         draw_header(scr, [*self.tabs, header])
         self.top = len(self.tabs) + 2               # first row of the panels
-        room = w - LEFT_W - 2 - VALUES_MIN_W
-        self.info_w = min(room, INFO_W[1]) if self.show_info and room >= INFO_W[0] else 0
+        room = w - self.left_w - 2 - VALUES_MIN_W
+        least, most = INFO_W                        # the values get half of what's over, for their bars
+        self.info_w = min(most, least + (room - least) // 2) if self.show_info and room >= least else 0
         panels = [(0, "Subsets", self.focus == "subsets"),
-                  (LEFT_W + 1, self.subset.title, self.focus == "values")]
+                  (self.left_w + 1, self.subset.title, self.focus == "values")]
         if self.info_w:
             rank = self.ranking.index(self.picked) + 1 if self.picked in self.ranking else 1
             title = "Most urgent task" if rank == 1 else f"Task {rank} of {len(self.ranking)} by urgency"
@@ -540,7 +545,7 @@ class UrgencyScreen(Tab):
         draw_frame(scr, self.top - 1, panels)
         body_h = max(1, h - self.top - 1)
         self.draw_subsets(body_h)
-        self.draw_values(body_h, LEFT_W + 1, w - LEFT_W - 2 - (self.info_w + 1 if self.info_w else 0))
+        self.draw_values(body_h, self.left_w + 1, w - self.left_w - 2 - (self.info_w + 1 if self.info_w else 0))
         if self.info_w:
             self.draw_info(body_h, w - self.info_w + 1, self.info_w - 2)
         if self.message:
@@ -562,7 +567,7 @@ class UrgencyScreen(Tab):
         self.sub_scroll = scroll_to(self.sub, self.sub_scroll, body_h)
         for i, subset in enumerate(self.subsets[self.sub_scroll:self.sub_scroll + body_h], self.sub_scroll):
             attr = self.cursor_attr("subsets") if i == self.sub else None
-            put(self.scr, self.top + i - self.sub_scroll, 0, f" {subset.title}".ljust(LEFT_W), attr, LEFT_W)
+            put(self.scr, self.top + i - self.sub_scroll, 0, f" {subset.title}".ljust(self.left_w), attr, self.left_w)
 
     def draw_values(self, body_h, x, width):
         if not self.rows:
