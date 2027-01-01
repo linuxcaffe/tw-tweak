@@ -13,7 +13,7 @@
 
 From tw, "tw tweak" is the same command: tw tweak hooks, tw tweak themes next.
 
-In the app a tab's number shows it, and ? opens what there is to read about it. q quits, asking about anything unsaved in any tab.
+In the app a tab's number, or a click or tap on it, shows it, and ? opens what there is to read about it. q quits, asking about anything unsaved in any tab.
 """
 
 import curses
@@ -23,7 +23,8 @@ import sys
 from pathlib import Path
 
 import tw_docs
-from tw_tui import CP_HDR_DIM, CP_HDR_HL, CP_HEADER, Unavailable, run_curses
+from tw_tui import (CP_HDR_DIM, CP_HDR_HL, CP_HEADER, TAPPED, Unavailable, area, read_key, run_curses,
+                    wrap_segments)
 
 VERSION = "1.11.4"
 
@@ -84,14 +85,25 @@ class Shell:
 
     def draw(self):
         bold = curses.A_BOLD
-        line = [(f" tw-tweak {VERSION} ", curses.color_pair(CP_HDR_DIM))]
+        w = self.scr.getmaxyx()[1]
+        line = []
         for i, (name, title) in enumerate(TABS, 1):
             attr = curses.color_pair(CP_HDR_HL if name == self.name else CP_HEADER)
             mark = " ✱" if name in self.screens and self.screens[name].pending else ""
             line += [(f" {i} {title}{mark} ", attr | bold), (" ", curses.color_pair(CP_HEADER))]
         line.append((" ? docs ", curses.color_pair(CP_HDR_DIM)))
-        self.screen.tabs = [line]
+        name = f" tw-tweak {VERSION} "
+        if len(name) + sum(len(text) for text, _ in line) < w:      # the tabs matter more on a phone
+            line.insert(0, (name, curses.color_pair(CP_HDR_DIM)))
+        self.screen.tabs = tabs = wrap_segments(line, w - 1)
         self.screen.draw()
+        for y, row in enumerate(tabs):
+            x = 0
+            for text, _ in row:
+                key = text.strip()[:1]          # a tab is a button for its number
+                if key.isdigit() or key == "?":
+                    area(y, x, 1, len(text), lambda row, col, key=ord(key): key)
+                x += len(text)
 
     def may_quit(self):
         """Every tab with unsaved changes gets to ask, the one on screen first."""
@@ -110,11 +122,11 @@ class Shell:
         self.screen.enter()
         while True:
             self.draw()
-            self.scr.timeout(IDLE_MS if self.screen.idle_due() else -1)
-            key = self.scr.getch()
-            self.scr.timeout(-1)
+            key = read_key(self.scr, IDLE_MS if self.screen.idle_due() else -1)
             if key == -1:
                 self.screen.idle()
+            elif key == TAPPED:
+                self.screen.message = ""
             elif ord("1") <= key < ord("1") + len(TABS):
                 self.show(TABS[key - ord("1")][0])
             elif key == ord("?"):

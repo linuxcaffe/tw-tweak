@@ -14,10 +14,10 @@ import subprocess
 
 from tw_app import app_files, config_error, find_app, find_tw, kept_by_hook
 from tw_tui import (
-    CP_ACTIVE, CP_DIM, CP_HDR_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER, CP_LINE, CP_SELECTED, CP_TITLE,
-    CP_WARN, TASK_DIR, THEMES_RC, Tab, Unavailable, addstr_ansi, ask_key, cells, clip, draw_frame,
-    draw_header, draw_status, get_taskrc, init_colors, line_edit, pad, put, rc_path, reset_ansi_pairs,
-    run_editor, scroll_to, task_lines, ui_mode)
+    CP_ACTIVE, CP_DIM, CP_HDR_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER, CP_LINE, CP_SELECTED, CP_TITLE, CP_WARN,
+    TASK_DIR, THEMES_RC, Tab, Unavailable, addstr_ansi, area, ask_key, cells, clip, draw_frame, draw_header,
+    draw_status, get_taskrc, init_colors, line_edit, pad, put, rc_path, reset_ansi_pairs, run_editor, scroll_to,
+    task_lines, ui_mode)
 from tweak_hooks import rc_lines, resolve_include, rewrite
 from tweak_themes import _preview_cache, get_active_theme, get_preview
 
@@ -378,13 +378,15 @@ class ContextsScreen(Tab):
             curses.color_pair(CP_TITLE) | curses.A_BOLD, w - 3)
         for i, line in enumerate(self.lines[:h - split - 2]):
             addstr_ansi(self.scr, split + 1 + i, 0, line, w - 1)
-        draw_status(self.scr, " " + (self.message or self.keys()))
+        draw_status(self.scr, " " + (self.message or self.keys()), keys=not self.message)
         self.scr.refresh()
 
     def draw_contexts(self, width, rows):
         if not self.names:
             put(self.scr, self.top + 1, 1, "n makes your first context", curses.color_pair(CP_DIM), width - 1)
         self.scroll = scroll_to(self.at["contexts"], self.scroll, rows)
+        area(self.top + 1, 0, rows, width, lambda row, col: self.point("contexts", self.scroll + row),
+             lambda steps: self.roll(steps, "contexts"))
         file_w = min(max([cells(self.file(n)) for n in self.names] + [0]), max(0, width - 20))
         for y, name in enumerate(self.names[self.scroll:self.scroll + rows]):
             found = self.counts.get(self.fields(name)["read"])
@@ -433,7 +435,11 @@ class ContextsScreen(Tab):
             if y < end:
                 put(self.scr, y, x + indent, clip(text, w - indent), attr)
             y += 1
+        starts = []                             # the row of each setting
+        area(y, x, rows, w, lambda row, col: self.point("settings", sum(s <= row for s in starts) - 1),
+             lambda steps: self.roll(steps, "settings"))
         for i, kind in enumerate(KINDS):
+            starts.append(y - self.top - 1)
             attr = dim
             if i == self.at["settings"] and self.focus == "settings":
                 attr = curses.color_pair(CP_SELECTED) | curses.A_BOLD
@@ -664,6 +670,15 @@ class ContextsScreen(Tab):
         return not self.pending
 
     # ── keys ──
+
+    def point(self, panel, i):
+        """Put the cursor on row i of a panel; False if it has none."""
+        if self.names:
+            self.focus = panel
+        if i >= (len(self.names) if panel == "contexts" else len(KINDS)):
+            return False
+        self.at[panel] = i
+        return True
 
     def handle(self, key):
         self.message = ""

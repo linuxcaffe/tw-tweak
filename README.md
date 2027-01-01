@@ -43,6 +43,15 @@ and `tweak-reports` open one tab: they are for the `tw` keywords (`tw urgency`, 
 `?` opens what there is to read about the tab you are on, all of it on your own machine: its section of this guide
 (`?` again) or its place in Taskwarrior's man pages (`m`), and where you write filters, `man task` on those (`f`).
 
+### Mouse and touch
+
+A tap or click selects, a second one right after is `Enter`, and the wheel, or a swipe in Termux, moves through the
+list under it. The tabs and the keys named in the bottom row are buttons; when they don't all fit, `⋯ more` lists
+them, one to a row. In the color editor a tap on the swatch picks that color, and in a question a tap anywhere else
+is "no". While you type, the mouse is the terminal's again, so that in Termux a tap brings up the keyboard.
+
+To select text with the mouse, hold `Shift`, in most terminals.
+
 ## Install
 
 With [awesome-taskwarrior](https://github.com/linuxcaffe/awesome-taskwarrior)'s `tw`:

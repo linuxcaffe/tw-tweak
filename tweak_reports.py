@@ -14,10 +14,9 @@ import re
 
 from tw_app import config_error
 from tw_tui import (
-    CP_DIM, CP_HDR_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER, CP_LINE, CP_SELECTED, CP_TITLE, CP_WARN,
-    TASK_DIR, THEMES_RC, Tab, Unavailable, addstr_ansi, ask_key, draw_frame, draw_header,
-    draw_status, get_taskrc, init_colors, line_edit, pad, put, rc_path, reset_ansi_pairs, run_editor,
-    scroll_to, task_lines, ui_mode)
+    CP_DIM, CP_HDR_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER, CP_LINE, CP_SELECTED, CP_TITLE, CP_WARN, TASK_DIR,
+    THEMES_RC, Tab, Unavailable, addstr_ansi, area, ask_key, draw_frame, draw_header, draw_status, get_taskrc,
+    init_colors, line_edit, pad, put, rc_path, reset_ansi_pairs, run_editor, scroll_to, task_lines, ui_mode)
 from tweak_hooks import load_includes, rc_lines, rewrite
 from tweak_symbols import SymbolPage, Symbols
 from tweak_themes import _preview_cache, get_active_theme, get_preview, get_report_theme_path
@@ -482,7 +481,7 @@ class ReportsScreen(Tab):
         put(self.scr, split, 1, f" Preview · {self.name}{' · no context' if self.no_context else ''} ", curses.color_pair(CP_TITLE) | curses.A_BOLD)
         for i, line in enumerate(self.lines[:h - split - 2]):
             addstr_ansi(self.scr, split + 1 + i, 0, line, w - 1)
-        draw_status(self.scr, " " + (self.message or self.keys()))
+        draw_status(self.scr, " " + (self.message or self.keys()), keys=not self.message)
         self.scr.refresh()
 
     def row_attr(self, panel, i):
@@ -492,14 +491,20 @@ class ReportsScreen(Tab):
             return curses.color_pair(CP_SELECTED) | curses.A_BOLD
         return curses.color_pair(CP_TITLE) | curses.A_BOLD
 
+    def list_area(self, panel, x, w, rows):
+        area(self.top + 1, x, rows, w, lambda row, col: self.point(panel, self.scroll[panel] + row),
+             lambda steps: self.roll(steps, panel))
+
     def draw_reports(self, rows):
         top = self.scroll["reports"] = scroll_to(self.at["reports"], self.scroll["reports"], rows)
+        self.list_area("reports", 0, LEFT_W, rows)
         for y, name in enumerate(self.names[top:top + rows]):
             mark = "✱" if name in self.unsaved else "●" if name in self.own else " "
             put(self.scr, self.top + 1 + y, 0, pad(f" {mark} {name}", LEFT_W - 1), self.row_attr("reports", top + y))
 
     def draw_columns(self, x, w, rows):
         top = self.scroll["columns"] = scroll_to(self.at["columns"], self.scroll["columns"], rows)
+        self.list_area("columns", x, w, rows)
         name_w = max(10, min(max(map(len, self.report.columns), default=0) + 2, w - 12))
         for y, column in enumerate(self.report.columns[top:top + rows]):
             i = top + y
@@ -510,8 +515,11 @@ class ReportsScreen(Tab):
             put(self.scr, self.top + 1 + y, x, text, attr)
 
     def draw_settings(self, x, w, rows):
-        y = self.top + 1
+        y, starts = self.top + 1, []            # the row of each setting
+        area(y, x, rows, w, lambda row, col: self.point("settings", sum(s <= row for s in starts) - 1),
+             lambda steps: self.roll(steps, "settings"))
         for i, field in enumerate(FILTER_FIELDS):
+            starts.append(y - self.top - 1)
             value = ("on: follows the current context" if self.report.uses_context else "off: shows every context") \
                 if field == "context" else self.report.text[field] or "none"
             if y >= self.top + 1 + rows:
@@ -716,9 +724,19 @@ class ReportsScreen(Tab):
 
     # ── keys ──
 
+    def count(self, panel):
+        return {"reports": len(self.names), "columns": len(self.report.columns), "settings": len(FILTER_FIELDS)}[panel]
+
+    def point(self, panel, i):
+        """Put the cursor on row i of a panel; False if it has none."""
+        self.focus = panel
+        if i >= self.count(panel):
+            return False
+        self.move(i - self.at[panel])
+        return True
+
     def move(self, step):
-        count = {"reports": len(self.names), "columns": len(self.report.columns),
-                 "settings": len(FILTER_FIELDS)}[self.focus]
+        count = self.count(self.focus)
         self.at[self.focus] = max(0, min(count - 1, self.at[self.focus] + step))
         if self.focus == "reports":
             self.at["columns"] = 0

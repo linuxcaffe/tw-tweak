@@ -17,9 +17,9 @@ from pathlib import Path
 import tw_app
 from tweak_overrides import OverridesPage, find_overrides
 from tw_tui import (
-    CP_ACTIVE, CP_BASE, CP_DIM, CP_HDR_DIM, CP_HDR_WARN, CP_HEADER, CP_SELECTED, CP_TITLE,
-    CP_WARN, Tab, Unavailable, ask_key, draw_frame, draw_header, draw_status, get_taskrc,
-    init_colors, popup, put, rc_path, run_editor, scroll_to, task_lines, ui_mode)
+    CP_ACTIVE, CP_BASE, CP_DIM, CP_HDR_DIM, CP_HDR_WARN, CP_HEADER, CP_SELECTED, CP_TITLE, CP_WARN, Tab,
+    Unavailable, area, ask_key, draw_frame, draw_header, draw_status, get_taskrc, init_colors, popup, put, rc_path,
+    run_editor, scroll_to, task_lines, ui_mode)
 
 # In the order Taskwarrior runs them
 HOOK_EVENTS = ("on-launch", "on-add", "on-modify", "on-exit")
@@ -314,6 +314,13 @@ class Panel:
         if self.items and isinstance(self.rows[self.cursor], str):
             self.move(1) or self.move(-1)
 
+    def point(self, i):
+        """Put the cursor on row i; False if that is a heading, or nothing."""
+        if i >= len(self.rows) or isinstance(self.rows[i], str):
+            return False
+        self.cursor = i
+        return True
+
     def move(self, step):
         """Move over step items, past headings; False if there is none that way."""
         spots = [i for i, r in enumerate(self.rows) if not isinstance(r, str)]
@@ -563,6 +570,7 @@ class AppPage:
         if wide or not self.in_text:
             self.draw_files(top, (x or w) - 1, body_h)
         if wide or self.in_text:
+            area(top, x, body_h, w - x, lambda row, col: self.touch(True) and None, self.scroll_text)
             bold = curses.A_BOLD
             styles = {"": (CP_BASE, 0), "title": (CP_TITLE, bold), "code": (CP_ACTIVE, 0), "dim": (CP_DIM, 0),
                       "bold": (CP_BASE, bold), "warn": (CP_WARN, 0)}
@@ -573,12 +581,21 @@ class AppPage:
                     pair, attr = styles[style]
                     put(scr, y, x + 1 + col, text, curses.color_pair(pair) | attr)
                     col += tw_app.cells(text)
-        draw_status(scr, "  " + (self.host.message or self.keys(entry)))
+        draw_status(scr, "  " + (self.host.message or self.keys(entry)), keys=not self.host.message)
         scr.refresh()
+
+    def touch(self, in_text):
+        self.in_text = in_text
+        return True
+
+    def scroll_text(self, steps):
+        self.scroll += steps
 
     def draw_files(self, top, width, body_h):
         p = self.files
         p.scroll = scroll_to(p.cursor, p.scroll, body_h)
+        area(top, 0, body_h, width, lambda row, col: self.touch(False) and p.point(p.scroll + row),
+             lambda steps: self.touch(False) and p.move(steps))
         for y, (i, row) in enumerate(list(enumerate(p.rows))[p.scroll:p.scroll + body_h], top):
             if isinstance(row, str):
                 put(self.scr, y, 0, f"── {row} ".ljust(width, "─"), curses.color_pair(CP_TITLE) | curses.A_BOLD, width)
@@ -928,7 +945,7 @@ class HooksScreen(Tab):
                    "  o overrides" if self.focus is self.includes else "") + \
                   (f"  n new defaults ({len(self.new)})" if self.new else "") + \
                   (f"  u undo {self.undo[-1][0]}" if self.undo else "") + "  Tab panel  r reread  q quit"
-        draw_status(scr, bar)
+        draw_status(scr, bar, keys=not self.message)
         scr.refresh()
 
     def title(self, panel):
@@ -947,7 +964,13 @@ class HooksScreen(Tab):
         if panel.scroll == panel.cursor and panel.cursor and isinstance(panel.rows[panel.cursor - 1], str):
             panel.scroll -= body_h > 1      # keep the heading above the cursor in view
 
+    def point(self, panel, row):
+        self.focus = panel
+        return panel.point(panel.scroll + row)
+
     def draw_panel(self, panel, x, width, body_h):
+        area(self.top, x, body_h, width, lambda row, col: self.point(panel, row),
+             lambda steps: self.roll(steps, panel))
         if not panel.items:
             put(self.scr, self.top, x + 1, "none", curses.color_pair(CP_DIM), width - 1)
             return

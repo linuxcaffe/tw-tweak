@@ -15,8 +15,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tw_tui import (
-    CP_ACTIVE, CP_BASE, CP_DIM, CP_HDR_DIM, CP_HDR_WARN, CP_HEADER, CP_SELECTED, CP_TITLE,
-    TASK_DIR, Tab, _clean_pty, _run_in_pty, addstr_ansi, ask_key, draw_frame, draw_header, draw_status, init_colors,
+    CP_ACTIVE, CP_BASE, CP_DIM, CP_HDR_DIM, CP_HDR_WARN, CP_HEADER, CP_SELECTED, CP_TITLE, TASK_DIR, Tab,
+    _clean_pty, _run_in_pty, addstr_ansi, area, ask_key, draw_frame, draw_header, draw_status, init_colors,
     line_edit, put, reset_ansi_pairs, scroll_to, task_lines, ui_mode)
 
 RC_PATH = TASK_DIR / "config" / "urgency.rc"
@@ -548,6 +548,7 @@ class UrgencyScreen(Tab):
         self.draw_values(body_h, self.left_w + 1, w - self.left_w - 2 - (self.info_w + 1 if self.info_w else 0))
         if self.info_w:
             self.draw_info(body_h, w - self.info_w + 1, self.info_w - 2)
+            area(self.top, w - self.info_w, body_h, self.info_w, None, lambda steps: self.step_task(1 if steps > 0 else -1))
         if self.message:
             bar = "  " + self.message
         elif self.focus == "subsets":
@@ -555,7 +556,7 @@ class UrgencyScreen(Tab):
         else:
             bar = "  ←→ ±1  ⇧←→ ±0.1  = type  " + ("a add  " if self.subset.addable else "") + \
                   "x default  u undo  [ ] task  w write  Tab subsets  q quit"
-        draw_status(scr, bar)
+        draw_status(scr, bar, keys=not self.message)
         scr.refresh()
 
     def cursor_attr(self, panel):
@@ -565,6 +566,8 @@ class UrgencyScreen(Tab):
 
     def draw_subsets(self, body_h):
         self.sub_scroll = scroll_to(self.sub, self.sub_scroll, body_h)
+        area(self.top, 0, body_h, self.left_w, lambda row, col: self.point("subsets", self.sub_scroll + row),
+             lambda steps: self.roll(steps, "subsets"))
         for i, subset in enumerate(self.subsets[self.sub_scroll:self.sub_scroll + body_h], self.sub_scroll):
             attr = self.cursor_attr("subsets") if i == self.sub else None
             put(self.scr, self.top + i - self.sub_scroll, 0, f" {subset.title}".ljust(self.left_w), attr, self.left_w)
@@ -575,6 +578,8 @@ class UrgencyScreen(Tab):
             put(self.scr, self.top, x + 1, f"none yet{hint}", curses.color_pair(CP_DIM), width - 1)
             return
         self.scroll = scroll_to(self.cursor, self.scroll, body_h)
+        area(self.top, x, body_h, width, lambda row, col: self.point("values", self.scroll + row),
+             lambda steps: self.roll(steps, "values"))
         ignored = self.coeffs.ineffective()
         coeff = [self.coeffs.value(self.subset.key(v)) for v, _ in self.rows]
         scale = max(map(abs, coeff))
@@ -662,6 +667,14 @@ class UrgencyScreen(Tab):
         init_colors(ui_mode())
         self.scr.bkgd(" ", curses.color_pair(CP_BASE))
         self.coeffs.reload()                # another tab may have switched an include
+
+    def point(self, panel, i):
+        """Put the cursor on row i of a panel; False if it has none."""
+        self.focus = panel
+        if i >= len(self.subsets if panel == "subsets" else self.rows):
+            return False
+        self.move(i - (self.sub if panel == "subsets" else self.cursor))
+        return True
 
     def move(self, step):
         if self.focus == "subsets":

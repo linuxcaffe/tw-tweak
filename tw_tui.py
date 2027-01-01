@@ -2,6 +2,8 @@
 
 A tab is a subclass of Tab. Its module has start(argv), which returns a function making the
 tab from a curses window.
+
+Keys come from read_key, which is also where the mouse and fingers come in: see Mouse below.
 """
 
 import curses
@@ -16,8 +18,11 @@ import struct
 import subprocess
 import sys
 import termios
+import textwrap
+import time
 import unicodedata
 from pathlib import Path
+from typing import Callable, NamedTuple, Optional
 
 TASK_DIR  = Path(os.environ.get('TW_TASK_DIR', str(Path.home() / '.task')))
 THEMES_RC = TASK_DIR / 'config' / 'themes.rc'
@@ -40,6 +45,13 @@ class Tab:
 
     def handle(self, key):
         """Act on a key; False means quit."""
+
+    def roll(self, steps, focus=None):
+        """Move that many rows down (up when negative), in the panel focus."""
+        if focus is not None:
+            self.focus = focus
+        for _ in range(abs(steps)):
+            self.handle(curses.KEY_DOWN if steps > 0 else curses.KEY_UP)
 
     def may_quit(self):
         """Deal with pending: ask, save or discard; False to stay."""
@@ -379,6 +391,193 @@ def _clean_pty(text):
     return text.replace('\r\n', '\n').replace('\r', '')
 
 
+# ── Mouse and fingers ──────────────────────────────────────────────────────────
+#
+# While drawing, a tab says with area() what a tap or the wheel does where; read_key acts on it.
+# A tap selects, a second one right after is Enter, and a key named in the status bar is a
+# button for that key. So nothing here does what the keyboard can't.
+#
+# A tap counts when it's let go: ncurses' own clicks must be over within 1/6 s, too quick for a
+# finger. What came while we were drawing arrives under one KEY_MOUSE, and getmouse gives the
+# newest first: read them all. A swipe in Termux is the wheel, a row at a time.
+
+TOUCH    = 'TERMUX_VERSION' in os.environ
+TAPPED   = -2       # from read_key: a tap or the wheel did its work, or hit nothing; draw again
+TAP_TIME = 0.5      # seconds between the two taps of a double one
+WHEEL    = 1 if TOUCH else 3
+
+
+class Area(NamedTuple):
+    y: int
+    x: int
+    h: int
+    w: int
+    tap: Optional[Callable]     # (row, column) in the area → a key to act on, or True: an item is selected
+    wheel: Optional[Callable]   # (rows down, up when negative)
+
+
+_areas = []                     # of what's on screen now; the last one wins
+_held  = []                     # mouse events read but not acted on yet, in order
+_tap   = {'last': None, 'waited': 0.0}     # the last tap that selected, and how long we've waited since
+
+
+def area(y, x, h, w, tap=None, wheel=None):
+    _areas.append(Area(y, x, h, w, tap, wheel))
+
+
+def new_areas():
+    """What was drawn until now takes no more taps."""
+    _areas.clear()
+
+
+def mouse_on():
+    curses.mouseinterval(0)
+    curses.mousemask(curses.BUTTON1_PRESSED | curses.BUTTON1_RELEASED | curses.BUTTON4_PRESSED | _button5())
+
+
+def mouse_off():
+    """For typing: in Termux a tap brings the keyboard up only while no app listens to the mouse."""
+    curses.mousemask(0)
+
+
+def _button5():
+    # Python before 3.10 has no BUTTON5_PRESSED: it is one button's bits on from button 4's
+    return curses.BUTTON4_PRESSED * (curses.BUTTON2_PRESSED // curses.BUTTON1_PRESSED)
+
+
+def _next_event(win, timeout):
+    """A key, or for the mouse (y, x, 0 for a tap, else rows down or up); None if that was nothing to act on."""
+    if _held:                           # a key too, when it came after a swipe
+        return _held.pop(0)
+    win.timeout(timeout)
+    began = time.monotonic()
+    key = win.getch()
+    _tap['waited'] += time.monotonic() - began
+    win.timeout(-1)
+    if key != curses.KEY_MOUSE:
+        return key
+    while True:
+        try:
+            _, x, y, _, buttons = curses.getmouse()
+        except curses.error:
+            return None                 # what there was is in _held
+        if buttons & curses.BUTTON4_PRESSED:
+            _held.insert(0, (y, x, -WHEEL))
+        elif buttons & _button5():
+            _held.insert(0, (y, x, WHEEL))
+        elif buttons & curses.BUTTON1_RELEASED:
+            _held.insert(0, (y, x, 0))
+
+
+def read_key(win, timeout=-1):
+    """getch, with taps and the wheel turned into keys or acted on (TAPPED). -1 after timeout ms."""
+    event = None
+    while event is None:
+        event = _next_event(win, timeout)
+    if isinstance(event, int):
+        if event != -1:
+            _tap['last'] = None
+        return event
+    y, x, steps = event
+    if steps:
+        while True:                     # a swipe is many steps: take those that wait, draw once
+            event = _next_event(win, 0)
+            if isinstance(event, tuple) and event[2]:
+                steps += event[2]
+            elif event is not None:
+                if event != -1:
+                    _held.insert(0, event)
+                break
+    here = next((a for a in reversed(_areas) if a.y <= y < a.y + a.h and a.x <= x < a.x + a.w
+                 and (a.wheel if steps else a.tap)), None)
+    last, _tap['last'] = _tap['last'], None
+    if not here:
+        return TAPPED
+    if steps:
+        here.wheel(steps)
+        return TAPPED
+    # Only time spent waiting counts: a slow preview mustn't turn a double tap into two.
+    # A finger's second tap may be a row off; it means the first one's item
+    if last and last[0] == here.x and abs(last[1] - y) <= TOUCH and _tap['waited'] <= TAP_TIME:
+        return 10
+    done = here.tap(y - here.y, x - here.x)
+    if done is True:
+        _tap.update(last=(here.x, y), waited=0.0)
+    return TAPPED if done is None or isinstance(done, bool) else done
+
+
+# Keys by the names the hints have for them
+_KEY_NAMES = {'Enter': 10, 'Tab': 9, 'Esc': 27, 'Space': 32, 'PgUp': curses.KEY_PPAGE, 'PgDn': curses.KEY_NPAGE,
+              '↑': curses.KEY_UP, '↓': curses.KEY_DOWN, '←': curses.KEY_LEFT, '→': curses.KEY_RIGHT,
+              '⇧↑': curses.KEY_SR, '⇧↓': curses.KEY_SF, '⇧←': curses.KEY_SLEFT, '⇧→': curses.KEY_SRIGHT}
+
+
+def _word_keys(word):
+    """[(offset, name, key)] when word is made of key names only (J/K, ⇧↑↓, Tab/Enter), else []."""
+    found, at = [], 0
+    for part in word.split('/') if len(word) > 1 else [word]:
+        if part in _KEY_NAMES:
+            found.append((at, part, _KEY_NAMES[part]))
+        elif len(part) == 1 and '!' <= part <= '~' and not part.isdigit():
+            found.append((at, part, ord(part)))
+        else:
+            shift = part[:1] == '⇧'
+            names = [('⇧' if shift else '') + c for c in part[shift:]]
+            if not names or any(c not in '↑↓←→' for c in part[shift:]):
+                return []
+            found += [(at + shift + i, name, _KEY_NAMES[name]) for i, name in enumerate(names)]
+        at += len(part) + 1
+    return found
+
+
+class Hint(NamedTuple):
+    start: int          # its columns in the text
+    end: int
+    name: str           # '' for a part that is no key's
+    key: int
+    label: str
+
+
+def hints(text):
+    """The parts of a line such as 'Enter change  J/K move · q quit', a Hint for every key."""
+    out = []
+    for m in re.finditer(r'(?!·\s)\S+(?: (?!·\s)\S+)*', text):
+        keys, label_at = [], m.start()
+        for word in re.finditer(r'\S+', m.group()):
+            found = _word_keys(word.group())
+            if not found:
+                label_at = m.start() + word.start()
+                break
+            keys += [(m.start() + word.start() + at, name, key) for at, name, key in found]
+            label_at = m.end()
+        label = text[label_at:m.end()]
+        if not keys:
+            out.append(Hint(m.start(), m.end(), '', TAPPED, m.group()))
+            continue
+        # bind/unbind: a name each; else the keys share the label
+        first, _, rest = label.partition(' ')
+        names = first.split('/')
+        each = len(keys) > 1 and len(names) == len(keys)
+        cut = label_at
+        for i, (at, name, key) in enumerate(keys):
+            end = keys[i + 1][0] if i + 1 < len(keys) else label_at
+            out.append(Hint(at, end, name, key, f'{names[i]} {rest}'.strip() if each else label))
+            if label:
+                to = cut + len(names[i]) + 1 if each else label_at + len(label) * (i + 1) // len(keys)
+                to = m.end() if i + 1 == len(keys) else to
+                out.append(Hint(cut, to, name, key, ''))
+                cut = to
+    return out
+
+
+def hint_areas(y, x, text, width):
+    """Make the keys named in text, drawn at (y, x), buttons."""
+    for hint in hints(text):
+        start, end = cells(text[:hint.start]), min(width, cells(text[:hint.end]))
+        if hint.name and start < end:
+            area(y, x + start, 1, end - start, lambda row, col, key=hint.key: key)
+
+
 # ── Small drawing helpers ──────────────────────────────────────────────────────
 
 def put(win, y, x, text, attr=None, max_w=None):
@@ -442,17 +641,23 @@ def line_edit(scr, y, prompt, initial='', complete=None, seps=' ', on_idle=None,
     end), Ctrl-U (kill to start), Ctrl-W (kill word), Ctrl-Y (yank). Tab completes the word at the
     cursor (words end at any of seps) from complete(prefix) -> [candidates]; Tab again cycles.
     on_idle(text) runs when typing pauses for idle_ms and the text has changed, e.g. to redraw
-    a preview; the line is drawn again on top afterwards.
+    a preview; the line is drawn again on top afterwards. A prompt too long to leave room goes above.
     """
+    above = []
     buf, pos, kill = initial, len(initial), ''
     cycle = None             # (start, matches, index) while Tab is cycling
     last_idle = initial
     curses.curs_set(1)
+    mouse_off()
     if on_idle:
         scr.timeout(idle_ms)
     try:
         while True:
             h, w = scr.getmaxyx()
+            if len(prompt) > w // 2 and w < 80:
+                above, prompt = textwrap.wrap(prompt.strip(), max(1, w - 3)), ' › '
+            for i, line in enumerate(above, y - len(above)):
+                put(scr, i, 0, f' {line}'.ljust(w - 1), curses.color_pair(CP_STATUS), w - 1)
             avail = max(1, w - 1 - len(prompt))
             off = max(0, pos - avail + 1)
             text = prompt + buf[off:off + avail]
@@ -460,7 +665,7 @@ def line_edit(scr, y, prompt, initial='', complete=None, seps=' ', on_idle=None,
             if cycle and len(cycle[1]) > 1:
                 opts = '  '.join(('[' + m + ']') if i == cycle[2] else m
                                  for i, m in enumerate(cycle[1]))
-                put(scr, y - 1, 0, (' ' + opts).ljust(w - 1), curses.color_pair(CP_HEADER), w - 1)
+                put(scr, y - 1 - len(above), 0, (' ' + opts).ljust(w - 1), curses.color_pair(CP_HEADER), w - 1)
             try:
                 scr.move(y, len(prompt) + cells(buf[off:pos]))
             except curses.error:
@@ -536,12 +741,15 @@ def line_edit(scr, y, prompt, initial='', complete=None, seps=' ', on_idle=None,
     finally:
         curses.curs_set(0)
         scr.timeout(-1)
+        mouse_on()
 
 
 # ── Frame: header band, panel titles, status bar ───────────────────────────────
 
 def draw_header(scr, lines):
-    """The header band: one [(text, attr)] list per row, from row 0."""
+    """The header band: one [(text, attr)] list per row, from row 0. Every
+    frame starts here, so the last one's areas go."""
+    new_areas()
     w = scr.getmaxyx()[1]
     for y, segs in enumerate(lines):
         put(scr, y, 0, ' ' * w, curses.color_pair(CP_HEADER))
@@ -564,17 +772,54 @@ def draw_frame(scr, top, panels, bottom=None):
         put(scr, top, x + 1, f' {title} ', attr)
 
 
-def draw_status(scr, text, attr=None):
+MORE = ' ⋯ more '
+
+
+def draw_status(scr, text, attr=None, keys=True):
+    """The bottom row. keys: text names keys, which become buttons; else it is a message, and a
+    tap puts it away. What doesn't fit is a tap on MORE away."""
     h, w = scr.getmaxyx()
-    put(scr, h - 1, 0, text[:w - 1].ljust(w - 1),
-        curses.color_pair(CP_STATUS) if attr is None else attr)
+    put(scr, h - 1, 0, pad(text, w - 1), curses.color_pair(CP_STATUS) if attr is None else attr)
+    cut = cells(text.rstrip()) > w - 1
+    if keys:
+        hint_areas(h - 1, 0, text, w - 1)
+    if cut and w > 2 * len(MORE):
+        put(scr, h - 1, w - 1 - len(MORE), MORE, curses.color_pair(CP_HDR_HL) | curses.A_BOLD)
+        area(h - 1, w - 1 - len(MORE), 1, len(MORE), lambda row, col: more(scr, text, keys))
+
+
+def more(scr, text, keys=True):
+    """All of a status text that didn't fit: its key when one is chosen, else TAPPED."""
+    key = choose(scr, 'Keys' if keys else 'Message', text, keys)
+    return TAPPED if key == 27 else key
+
+
+def choose(scr, title, text, keys=True):
+    """A box with text, wrapped, and a row to tap for each key it names. Returns the key pressed;
+    TAPPED for a tap on anything else."""
+    _, w = scr.getmaxyx()
+    lines, buttons = [], {}
+    for hint in hints(text) if keys else [Hint(0, 0, '', TAPPED, text.strip())]:
+        if hint.name in '↑↓' and hint.name:
+            continue                    # a tap on the row itself does that
+        if hint.name and hint.label:
+            buttons[len(lines)] = hint.key
+            lines.append(f'{hint.name:<6}{hint.label}')
+        elif not hint.name:
+            lines += textwrap.wrap(hint.label, max(8, w - 7))
+    key = popup(scr, title, lines, buttons)
+    scr.touchwin()
+    return key
 
 
 def ask_key(scr, text):
-    """Show text on the status row, highlighted, and return the key pressed."""
+    """Show text on the status row, highlighted, and return the key pressed. In a box if it doesn't fit."""
+    if cells(text) > scr.getmaxyx()[1] - 1:
+        return choose(scr, 'Choose', text)
+    new_areas()
     draw_status(scr, text, curses.color_pair(CP_GRABBED) | curses.A_BOLD)
     scr.refresh()
-    return scr.getch()
+    return read_key(scr)
 
 
 def run_editor(scr, path, line=None):
@@ -605,30 +850,52 @@ def scroll_to(cursor, scroll, height):
 
 
 def run_curses(func, *args):
-    """curses.wrapper with the locale set, Esc acting at once, and a quiet Ctrl-C."""
+    """curses.wrapper with the locale set, Esc acting at once, the mouse on, and a quiet Ctrl-C."""
     locale.setlocale(locale.LC_ALL, '')
     os.environ.setdefault('ESCDELAY', '25')     # not after curses' 1 s wait
+
+    def run(scr):
+        mouse_on()
+        func(scr, *args)
     try:
-        curses.wrapper(func, *args)
+        curses.wrapper(run)
     except KeyboardInterrupt:
         pass
 
 
-def popup(scr, title, lines):
-    """Show lines in a box over the screen and return the key pressed."""
+def popup(scr, title, lines, buttons=None):
+    """Show lines in a box over the screen and return the key pressed. A tap gives the key of
+    its line in buttons ({line number: key}), or by default a key the last line names; the wheel scrolls."""
     h, w = scr.getmaxyx()
-    box_w = min(w, max(map(len, [title, *lines])) + 6)
+    box_w = min(w, max(map(cells, [title, *lines])) + 6)
     box_h = min(h, len(lines) + 4)
     if box_w < 4 or box_h < 3:
-        return ask_key(scr, title)
-    win = curses.newwin(box_h, box_w, (h - box_h) // 2, (w - box_w) // 2)
+        return ask_key(scr, title) if box_w >= 4 and cells(title) < w else read_key(scr)
+    top, left = (h - box_h) // 2, (w - box_w) // 2
+    win = curses.newwin(box_h, box_w, top, left)
+    win.keypad(True)
     win.bkgd(' ', curses.color_pair(CP_BASE))
-    line = curses.color_pair(CP_LINE)
-    for y in range(box_h):
-        left, fill, right = '┌─┐' if y == 0 else '└─┘' if y == box_h - 1 else '│ │'
-        put(win, y, 0, left + fill * (box_w - 2) + right, line)
-    put(win, 0, 2, f' {title} ', curses.color_pair(CP_TITLE) | curses.A_BOLD, box_w - 3)
-    for y, text in enumerate(lines[:box_h - 3], 2):
-        put(win, y, 3, text, None, box_w - 4)
-    win.refresh()
-    return scr.getch()
+    line, room, first = curses.color_pair(CP_LINE), box_h - 3, 0
+
+    def scroll(steps):
+        nonlocal first
+        first = max(0, min(first + steps, len(lines) - room))
+    while True:
+        win.erase()
+        new_areas()
+        for y in range(box_h):
+            a, fill, b = '┌─┐' if y == 0 else '└─┘' if y == box_h - 1 else '│ │'
+            put(win, y, 0, a + fill * (box_w - 2) + b, line)
+        put(win, 0, 2, f' {title} ', curses.color_pair(CP_TITLE) | curses.A_BOLD, box_w - 3)
+        area(0, 0, h, w, None, scroll)
+        for y, text in enumerate(lines[first:first + room], 2):
+            put(win, y, 3, clip(text, box_w - 4))
+            if buttons is None and text is lines[-1]:
+                hint_areas(top + y, left + 3, text, box_w - 4)
+            elif buttons and first + y - 2 in buttons:
+                area(top + y, left, 1, box_w, lambda row, col, key=buttons[first + y - 2]: key)
+        win.refresh()
+        before = first
+        key = read_key(win)
+        if key != TAPPED or first == before:
+            return key

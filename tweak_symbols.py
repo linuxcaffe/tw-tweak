@@ -9,8 +9,8 @@ import re
 import unicodedata
 
 from tw_tui import (
-    CP_BASE, CP_DIM, CP_SELECTED, CP_TITLE, CP_WARN, cells, line_edit, pad, put, rc_path, read_char,
-    scroll_to, task_lines)
+    CP_BASE, CP_DIM, CP_SELECTED, CP_TITLE, CP_WARN, TAPPED, area, cells, line_edit, pad, put, rc_path, read_char,
+    read_key, scroll_to, task_lines)
 from tweak_hooks import rc_lines, rewrite
 
 # Taskwarrior's own columns: the setting, and what it is when no file sets it
@@ -229,6 +229,7 @@ class SymbolPage:
             return self.draw_grid(y, rows, width)
         s, dim = self.symbols, curses.color_pair(CP_DIM)
         self.scroll = scroll_to(self.at, self.scroll, rows)
+        area(y, 0, rows, width, lambda row, col: self.point(self.scroll + row), self.host.roll)
         name_w = min(30, max(map(cells, self.rows)) + 4) if len(self.rows) > 1 else 16
         name_w = max(name_w, 16)
         for i, value in enumerate(self.rows[self.scroll:self.scroll + rows], self.scroll):
@@ -250,10 +251,24 @@ class SymbolPage:
         self.across = max(1, width // 4)
         self.grid_scroll = scroll_to(at // self.across, self.grid_scroll, max(1, rows))
         first = self.grid_scroll * self.across
+        area(y, 0, rows, width, lambda row, col: self.touch(first + row * self.across + col // 4),
+             lambda steps: self.touch(min(len(found) - 1, max(0, at + steps * self.across))))
         for i, (symbol, _) in enumerate(found[first:first + rows * self.across], first):
             row, col = divmod(i - first, self.across)
             attr = curses.color_pair(CP_SELECTED if i == at else CP_BASE) | (curses.A_BOLD if i == at else 0)
             put(self.host.scr, y + row, col * 4, pad(" " + symbol, 4), attr)
+
+    def point(self, i):
+        """Put the cursor on row i; False if there is none."""
+        if i < len(self.rows):
+            self.at = i
+            return True
+        return False
+
+    def touch(self, i):
+        """A tap on symbol i of the grid, for pick()."""
+        self.touched = i if i < len(self.picking[1]) else None
+        return self.touched is not None
 
     def keys(self):
         if self.picking:
@@ -269,12 +284,12 @@ class SymbolPage:
         used = [v for v in (self.symbols.get(key), *self.symbols.saved.values()) if v]
         query, at, self.grid_scroll, self.across = "", 0, 0, 1
         found = search(query, used)
-        host.scr.timeout(350)
         try:
             while True:
                 self.picking = query, found, at
                 host.draw()
-                k = host.scr.getch()
+                self.touched = None
+                k = read_key(host.scr, 350)
                 step = {curses.KEY_LEFT: -1, curses.KEY_RIGHT: 1, curses.KEY_UP: -self.across,
                         curses.KEY_DOWN: self.across, curses.KEY_PPAGE: -4 * self.across,
                         curses.KEY_NPAGE: 4 * self.across}.get(k)
@@ -282,6 +297,8 @@ class SymbolPage:
                     self.symbols.trial = {key: found[at][0]} if found else {}
                     if host.idle_due():
                         host.idle()
+                elif k == TAPPED:
+                    at = at if self.touched is None else self.touched
                 elif k == 27:
                     return None
                 elif k in (10, 13, curses.KEY_ENTER):
@@ -298,7 +315,6 @@ class SymbolPage:
                         query += read_char(host.scr, k)
                     found, at = search(query, used), 0
         finally:
-            host.scr.timeout(-1)
             self.picking, self.symbols.trial = None, {}
 
     # ── keys ──

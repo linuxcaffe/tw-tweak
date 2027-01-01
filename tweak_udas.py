@@ -12,9 +12,9 @@ import re
 
 from tw_app import app_files, config_error, find_app, is_secret, kept_by_hook
 from tw_tui import (
-    CP_ACTIVE, CP_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER, CP_LINE, CP_SELECTED, CP_TITLE, CP_WARN,
-    TASK_DIR, Tab, Unavailable, cells, clip, draw_frame, draw_header, draw_status, get_taskrc,
-    init_colors, line_edit, pad, put, rc_path, reset_ansi_pairs, run_editor, scroll_to, task_lines, ui_mode)
+    CP_ACTIVE, CP_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER, CP_LINE, CP_SELECTED, CP_TITLE, CP_WARN, TASK_DIR, Tab,
+    Unavailable, area, cells, clip, draw_frame, draw_header, draw_status, get_taskrc, init_colors, line_edit, pad,
+    put, rc_path, reset_ansi_pairs, run_editor, scroll_to, task_lines, ui_mode)
 from tweak_contexts import DOWN, ENTER, LEFT, RIGHT, UP, wrap_text
 from tweak_hooks import Changed, put_back, rc_lines, resolve_include, rewrite
 
@@ -285,13 +285,15 @@ class UdasScreen(Tab):
         self.page = max(1, rows - 1)
         self.draw_udas(left, rows)
         self.draw_settings(left + 1, w - left - 2, rows)
-        draw_status(self.scr, " " + (self.message or self.keys()))
+        draw_status(self.scr, " " + (self.message or self.keys()), keys=not self.message)
         self.scr.refresh()
 
     def draw_udas(self, width, rows):
         if not self.names:
             put(self.scr, self.top + 1, 1, "n makes your first UDA", curses.color_pair(CP_DIM), width - 1)
         self.scroll["udas"] = first = scroll_to(self.at["udas"], self.scroll["udas"], rows)
+        area(self.top + 1, 0, rows, width, lambda row, col: self.point("udas", first + row),
+             lambda steps: self.roll(steps, "udas"))
         for y, name in enumerate(self.names[first:first + rows]):
             count = self.counts.get(name, self.orphans.get(name, ""))
             kind = "" if self.narrow() else f" {self.kind(name):<9}"
@@ -343,6 +345,8 @@ class UdasScreen(Tab):
         notes = notes[:max(0, rows // 2)]
         room = max(1, rows - len(notes) - 1)
         self.scroll["settings"] = first = max(0, min(scroll_to(at, self.scroll["settings"], room), len(settings) - room))
+        area(self.top + 1, x, room, w, lambda row, col: self.point("settings", first + row),
+             lambda steps: self.roll(steps, "settings"))
         label_w = min(max([cells(r.label) for r in settings] + [0]) + 5, w * 2 // 3)
         where_w = 0 if self.narrow() else min(max([cells(self.where(r)) for r in settings] + [0]) + 1, w // 3)
         for y, row in enumerate(settings[first:first + room]):
@@ -495,6 +499,17 @@ class UdasScreen(Tab):
         self.message = message
 
     # ── keys ──
+
+    def point(self, panel, i):
+        """Put the cursor on row i of a panel; False if it has none."""
+        if self.names:
+            self.focus = panel
+        if i >= len(self.names if panel == "udas" else self.rows()):
+            return False
+        if panel == "udas" and i != self.at["udas"]:
+            self.at["settings"] = self.scroll["settings"] = 0
+        self.at[panel] = i
+        return True
 
     def handle(self, key):
         self.message = ""

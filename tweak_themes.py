@@ -13,11 +13,11 @@ from pathlib import Path
 
 import tweak_clog
 from tw_tui import (
-    CP_ACTIVE, CP_BASE, CP_DIM, CP_GRABBED, CP_HDR_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER,
-    CP_LINE, CP_SELECTED, CP_STATUS, CP_TITLE, CP_WARN, THEMES_RC, UI, Tab, Unavailable,
-    _clean_pty, _run_in_pty, addstr_ansi, ask_key, draw_frame, draw_header, draw_status,
-    get_taskrc, init_colors, line_edit, pad, put, raw_line, rc_path, reset_ansi_pairs, run_editor,
-    scroll_to, ui_mode_for, wrap_segments, write_raw)
+    CP_ACTIVE, CP_BASE, CP_DIM, CP_GRABBED, CP_HDR_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER, CP_LINE, CP_SELECTED,
+    CP_STATUS, CP_TITLE, CP_WARN, THEMES_RC, UI, Tab, Unavailable, _clean_pty, _parse_segments, _run_in_pty,
+    addstr_ansi, area, ask_key, cells, draw_frame, draw_header, draw_status, get_taskrc, hint_areas, init_colors,
+    line_edit, new_areas, pad, put, raw_line, rc_path, read_key, reset_ansi_pairs, run_editor, scroll_to,
+    ui_mode_for, wrap_segments, write_raw)
 
 THEME_SEARCH_PATHS = [
     Path.home() / '.task' / 'themes',
@@ -532,6 +532,15 @@ def color_sample(value):
     return result
 
 
+def color_at(line, col):
+    """The number of the background color at a column of an ANSI line, or None."""
+    for text, _, bg, _ in _parse_segments(line):
+        if col < cells(text):
+            return bg if bg >= 0 else None
+        col -= cells(text)
+    return None
+
+
 def color_picker_popup(stdscr, taskrc, theme_path, color_name, current_value):
     """
     Popup editor for a single theme color entry.
@@ -555,6 +564,22 @@ def color_picker_popup(stdscr, taskrc, theme_path, color_name, current_value):
     fg_input, bg_input = _parse_color_value(current_value)
     swatch_scroll = 0
     focus = 0   # 0=fg, 1=bg
+
+    def scroll(steps):
+        nonlocal swatch_scroll
+        swatch_scroll = max(0, min(max(0, len(swatch_lines) - swatch_h), swatch_scroll + steps))
+
+    def swatch_color(row, col):
+        """Put the color that was tapped in the field being edited."""
+        nonlocal fg_input, bg_input
+        i = row + swatch_scroll
+        number = color_at(swatch_lines[i], col) if i < len(swatch_lines) else None
+        if number is not None:
+            fg_input, bg_input = (fg_input, f'color{number}') if focus else (f'color{number}', bg_input)
+
+    def set_focus(row, col):
+        nonlocal focus
+        focus = row
 
     win = curses.newwin(pop_h, pop_w, pop_y, pop_x)
     win.keypad(True)
@@ -591,6 +616,10 @@ def color_picker_popup(stdscr, taskrc, theme_path, color_name, current_value):
             put(win, base + 3, 19, '(no color)', dim)
         hint = ' Tab fg/bg   ↑↓ scroll   Enter apply   Esc cancel'
         put(win, pop_h - 2, 1, hint.ljust(inner_w), curses.color_pair(CP_STATUS), inner_w)
+        new_areas()
+        area(pop_y + 1, pop_x + 1, swatch_h, inner_w, swatch_color, scroll)
+        area(pop_y + base, pop_x + 1, 2, inner_w, set_focus)
+        hint_areas(pop_y + pop_h - 2, pop_x + 1, hint, inner_w)
         win.refresh()
 
         # raw ANSI over the window: the swatch, then the sample
@@ -601,7 +630,7 @@ def color_picker_popup(stdscr, taskrc, theme_path, color_name, current_value):
         if sample:
             write_raw(pop_y + base + 3, pop_x + 19, raw_line(f' {sample} ', inner_w - 19))
 
-        key = win.getch()
+        key = read_key(win)
         if key == 27:
             return None
         elif key in (10, 13):
@@ -609,9 +638,9 @@ def color_picker_popup(stdscr, taskrc, theme_path, color_name, current_value):
         elif key == ord('\t'):
             focus = 1 - focus
         elif key == curses.KEY_UP:
-            swatch_scroll = max(0, swatch_scroll - 1)
+            scroll(-1)
         elif key == curses.KEY_DOWN:
-            swatch_scroll = min(max(0, len(swatch_lines) - swatch_h), swatch_scroll + 1)
+            scroll(1)
         elif key in (curses.KEY_BACKSPACE, 127, 8):
             if focus == 0:
                 fg_input = fg_input[:-1]
@@ -983,6 +1012,8 @@ class App(Tab):
     def draw_themes(self, L):
         body_y, body_h = L['body_y'], L['body_h']
         self.scroll = scroll_to(self.cursor, self.scroll, body_h)
+        area(body_y, 0, body_h, LEFT_W, lambda row, col: self.point('themes', self.scroll + row),
+             lambda steps: self.roll(steps, 'themes'))
         shown, _ = self.report_theme()
         users = {}                                  # theme stem → reports bound to it
         for rep, stem in self.bound.items():
@@ -1038,6 +1069,8 @@ class App(Tab):
             self.cscroll = max(0, self.crow - 1)     # keep a heading above the cursor in view
         elif self.crow >= self.cscroll + body_h:
             self.cscroll = self.crow - body_h + 1
+        area(body_y, x0, body_h, W, lambda row, col: self.point('colors', self.cscroll + row),
+             lambda steps: self.roll(steps, 'colors'))
         cur = rows[self.crow]
         sel_group = cur[1] if cur[0] in ('member', 'empty') else None
         focused = self.focus == 'colors'
@@ -1110,12 +1143,13 @@ class App(Tab):
             bar = ('  Enter color  = pattern  m match/line/hide  Space on/off  s every report/this one  '
                    'a add  x remove  J/K order: the last wins  E in $EDITOR  w write  u undo')
         elif self.focus == 'colors' and L['colors']:
-            bar = ('  ↑↓ colors  ⇧↑↓/J K move rank  x drop  p edit precedence  E in $EDITOR  '
+            bar = ('  ↑↓ colors  J/K move rank  x drop  p edit precedence  E in $EDITOR  '
                    'Enter edit color  w write  u undo  Tab themes  q quit')
         else:
             bar = (f'  ↑↓ jk themes  Enter default theme  b/B bind/unbind {self.report}  '
-                   f': [ ] report  p precedence  Tab colors  a clog rule  l c e E r  q quit')
-        draw_status(self.scr, bar)
+                   f': type a report  [ ] report  p precedence  Tab colors  a clog rule  '
+                   'l show/hide colors  c clog on/off  e edit theme  E edit its precedence  r refresh  q quit')
+        draw_status(self.scr, bar, keys=not self.message)
 
     # ── colors panel navigation and precedence moves ───────────────────────────
 
@@ -1127,6 +1161,27 @@ class App(Tab):
                 return j
             j += step
         return i
+
+    def point(self, panel, i):
+        """Put the cursor on row i of a panel; False if that is a heading, or nothing."""
+        self.focus, self.moved = panel, False
+        if panel == 'themes':
+            if i >= len(self.themes):
+                return False
+            self.cursor = i
+            return True
+        rows = self.rows()
+        if i >= len(rows) or rows[i][0] == 'section':
+            return False
+        self.crow = i
+        return True
+
+    def roll(self, steps, focus=None):
+        """In one go: on the way, every theme would be read."""
+        if focus == 'themes':
+            self.point('themes', max(0, min(len(self.themes) - 1, self.cursor + steps)))
+        else:
+            super().roll(steps, focus)
 
     def _goto(self, pred):
         for i, r in enumerate(self.rows()):

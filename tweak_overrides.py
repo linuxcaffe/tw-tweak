@@ -9,8 +9,8 @@ import os
 
 import tw_app
 from tw_tui import (
-    CP_ACTIVE, CP_DIM, CP_HDR_DIM, CP_HDR_WARN, CP_HEADER, CP_SELECTED, CP_TITLE, CP_WARN, clip,
-    draw_frame, draw_header, draw_status, pad, put, rc_path, run_editor, scroll_to)
+    CP_ACTIVE, CP_DIM, CP_HDR_DIM, CP_HDR_WARN, CP_HEADER, CP_SELECTED, CP_TITLE, CP_WARN, area, clip, draw_frame,
+    draw_header, draw_status, pad, put, rc_path, run_editor, scroll_to)
 
 # Yours, though tw's manifest may list one under an app (tw-tweak installs urgency.rc). tw 2.29.0 has the
 # same list: it includes every other app config from apps.rc, read before all of yours.
@@ -128,10 +128,18 @@ class OverridesPage:
                 attr = curses.color_pair(CP_SELECTED) | (curses.A_BOLD if first else 0)
                 text = pad(clip(text, w - 1), w - 1)
             put(scr, y, 0, text, attr, w - 1)
+        area(top, 0, height, w - 1, lambda row, col: self.point(self.scroll + row), self.host.roll)
         draw_status(scr, "  " + (self.host.message or
                                  "● counts  ○ doesn't   e edit yours   E edit the one that counts   "
-                                 "r reread  Esc back  q quit"))
+                                 "r reread  Esc back  q quit"), keys=not self.host.message)
         scr.refresh()
+
+    def point(self, row):
+        """Put the cursor on the Override at a row; False if there is none."""
+        if row >= len(self.rows) or isinstance(self.rows[row], str):
+            return False
+        self.cursor = self.found.index(self.rows[row][0])
+        return True
 
     def edit(self, line):
         path = line.path

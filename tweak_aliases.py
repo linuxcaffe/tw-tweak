@@ -14,9 +14,9 @@ from pathlib import Path
 from tw_app import config_error, is_secret
 from tw_tui import (
     CP_ACTIVE, CP_DIM, CP_HDR_DIM, CP_HDR_HL, CP_HDR_WARN, CP_HEADER, CP_LINE, CP_SELECTED, CP_TITLE, CP_WARN,
-    TASK_DIR, THEMES_RC, Tab, Unavailable, addstr_ansi, ask_key, cells, clip, draw_frame, draw_header,
-    draw_status, get_taskrc, init_colors, line_edit, pad, put, rc_path, reset_ansi_pairs, run_editor,
-    scroll_to, task_lines, ui_mode)
+    TASK_DIR, THEMES_RC, Tab, Unavailable, addstr_ansi, area, ask_key, cells, clip, draw_frame, draw_header,
+    draw_status, get_taskrc, init_colors, line_edit, pad, put, rc_path, reset_ansi_pairs, run_editor, scroll_to,
+    task_lines, ui_mode)
 from tweak_contexts import DOWN, ENTER, SAFE, UP, wrap_text
 from tweak_hooks import Changed, put_back, rc_lines, rewrite
 from tweak_themes import _preview_cache, get_active_theme, get_preview, get_report_theme_path
@@ -332,7 +332,7 @@ class AliasesScreen(Tab):
         for line in self.lines[:max(0, h - 1 - y)]:
             addstr_ansi(self.scr, y, 0, line, w - 1)
             y += 1
-        draw_status(self.scr, " " + (self.message or self.keys()))
+        draw_status(self.scr, " " + (self.message or self.keys()), keys=not self.message)
         self.scr.refresh()
 
     def draw_list(self, width, rows):
@@ -341,6 +341,7 @@ class AliasesScreen(Tab):
             return
         self.page = max(1, rows - 1)
         self.scroll = scroll_to(self.at, self.scroll, rows)
+        area(self.top + 1, 0, rows, width, lambda row, col: self.point(self.scroll + row), self.roll)
         name_w = min(max(cells(a.name) for a in self.aliases) + 5, width // 3)
         where_w = min(max(cells(a.where) for a in self.aliases) + 1, width // 3)
         value_w = max(0, width - name_w - where_w - 9)
@@ -536,6 +537,13 @@ class AliasesScreen(Tab):
         self.message = message
 
     # ── keys ──
+
+    def point(self, i):
+        """Put the cursor on row i; False if there is none."""
+        if i < len(self.aliases):
+            self.at = i
+            return True
+        return False
 
     def handle(self, key):
         self.message = ""
