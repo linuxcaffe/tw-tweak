@@ -5,8 +5,9 @@ Adjust Taskwarrior from the terminal: one app, a tab for each subject.
 - **Urgency**: see every urgency coefficient and set it, for a project, tag, keyword or UDA value
 - **Themes**: preview color themes on your own reports, edit colors and rule precedence, and give a
   report a theme of its own; clog's color rules too, when clog is installed
-- **Hooks**: switch hooks, scripts and rc includes on and off, see which belong together, and open a
-  page for any installed app: its info, readme, code and config, all in one place
+- **Hooks**: switch hooks, scripts and rc includes on and off, and what Taskwarrior says besides your
+  tasks; see which belong together, and open a page for any installed app: its info, readme, code and
+  config, all in one place
 - **Reports**: change a report's columns, formats, labels, sort and filter, or make a new one, with a
   live preview on your own tasks
 - **Contexts**: make and change contexts, see which file each is defined in and which tasks it
@@ -309,9 +310,9 @@ Themes are discovered in this order (first match wins for duplicate names):
 
 ![The Hooks tab: a hook is switched off and on again, then the page of an app shows its readme, its code and its settings, which open in your editor](images/tw-tweak-hooks.webp)
 
-Three lists: the hooks, in the order Taskwarrior runs them; the scripts in `~/.task/scripts`; and
-the `include` lines of `.taskrc` and of the files it includes. In a narrow terminal one shows at a
-time. `●` is on, `○` off, `✗` a file that isn't there, `→` a link. A bar `▌` marks the other files
+Four lists: the hooks, in the order Taskwarrior runs them; the scripts in `~/.task/scripts`;
+the `include` lines of `.taskrc` and of the files it includes; and Taskwarrior's verbosity (see below). A
+narrower terminal shows three at a time, or one. `●` is on, `○` off, `✗` a file that isn't there, `→` a link. A bar `▌` marks the other files
 of the selected one's app; `↑2` or `↓2` in a list's title says how many of them are out of view.
 
 | Key | |
@@ -323,6 +324,7 @@ of the selected one's app; `↑2` or `↓2` in a list's title says how many of t
 | `n` | open the next config with a new default waiting (see below) |
 | `o` | which file has the last word: the settings one file overrides in another (see below) |
 | `m` | move `.taskrc`'s includes to `~/.task/config/included.rc` (asks first; `apps.rc` and `local.rc` stay) |
+| `v` | go to the verbosity list |
 | `Tab` | next list |
 | `r`, `q` | reread, quit |
 
@@ -345,6 +347,24 @@ that counts, `u` undoes the edit.
 Yours are `.taskrc`, `urgency.rc`, `reports.rc`, `indicators.rc`, `local.rc`, and any file no app installed. `tw --includes` (2.29.0) makes yours win for good: it moves
 the apps' includes to `~/.task/config/apps.rc`, which `.taskrc` reads first, and every update keeps them there. An
 include switched off stays in `apps.rc`, off.
+
+### Verbosity
+
+What Taskwarrior says besides your tasks is one setting, `verbose`, a list of words. Here each word has a row with a
+line it prints, so find the line you'd rather not see and press `Space`.
+
+| Key | |
+|---|---|
+| `Space` | switch the word on or off |
+| `d`, `s`, `e` | say nothing extra, Taskwarrior's standard, everything |
+| `u` | undo |
+
+`footnote` and `header` are gates. `context`, `filter` and the sync reminder print nothing while `footnote` is off, and
+the top row says so. `affected`, `new-id`, `new-uuid`, `project`, `override` and `recur` hold `footnote` open, as
+`default` does `header`: while one of them is on, it can't go off. With `new-uuid` on, `new-id` has no effect.
+
+The line that counts is changed where it is, and the top row names it. Without one, or when it's an app's or a theme's, a
+new one goes in `.taskrc`, before `local.rc`: this station's own settings keep the last word.
 
 ### The app page
 

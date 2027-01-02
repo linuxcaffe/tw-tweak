@@ -1,9 +1,10 @@
-"""The Hooks tab: which hooks and scripts are executable, and which rc files are included.
+"""The Hooks tab: which hooks and scripts are executable, which rc files are included, and what task says.
 
 Hooks and scripts are switched with their executable bit, includes by commenting the line
 out. Every change is made at once, and u takes it back.
 Enter opens the page of the app a file belongs to (AppPage; what it knows is in tw_app).
 o lists the settings one file overrides in another (OverridesPage in tweak_overrides).
+The last list is the verbose setting, a row per word (tweak_verbosity).
 """
 
 import argparse
@@ -16,9 +17,10 @@ from pathlib import Path
 
 import tw_app
 from tweak_overrides import OverridesPage, find_overrides
+from tweak_verbosity import ORDER, STANDARD, Verbosity, Word
 from tw_tui import (
     CP_ACTIVE, CP_BASE, CP_DIM, CP_HDR_DIM, CP_HDR_WARN, CP_HEADER, CP_SELECTED, CP_TITLE, CP_WARN, Tab,
-    Unavailable, area, ask_key, draw_frame, draw_header, draw_status, get_taskrc, init_colors, popup, put, rc_path,
+    Unavailable, area, ask_key, cells, clip, draw_frame, draw_header, draw_status, get_taskrc, init_colors, popup, put, rc_path,
     run_editor, scroll_to, task_lines, ui_mode)
 
 # In the order Taskwarrior runs them
@@ -27,7 +29,7 @@ OTHER = "not a hook"            # Taskwarrior never runs it: a library, notes…
 SKIP_EXTS = {".pyc", ".pyo", ".md", ".txt", ".rst"}
 EXEC = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
 
-HOOKS_W, SCRIPTS_W, INCLUDES_MIN_W = 38, 34, 26
+HOOKS_W, SCRIPTS_W, INCLUDES_MIN_W, VERBOSITY_MIN_W, VERBOSITY_W = 38, 34, 26, 32, 70
 
 _INC_RE = re.compile(r"^(\s*)(#\s*)?include\s+(\S+)")
 
@@ -820,7 +822,8 @@ class HooksScreen(Tab):
         self.page, self.infos = None, {}    # the app page when open; tw -i answers by app
         self.listing = None                 # the overrides page when open
         self.hooks, self.scripts, self.includes = Panel("Hooks"), Panel("Scripts"), Panel("Includes")
-        self.panels = [self.hooks, self.scripts, self.includes]
+        self.verbosity = Panel("Verbosity")
+        self.panels = [self.hooks, self.scripts, self.includes, self.verbosity]
         self.focus = self.hooks
         self.undo = []                      # [(what was done, function)]
         self.last_new = None                # the config whose new default n opened last
@@ -841,12 +844,14 @@ class HooksScreen(Tab):
         self.includes.set([row for path, items in load_includes(self.taskrc)
                            for row in (rc_path(path), *items)])
         self.overrides = find_overrides(rc_lines(self.taskrc), apps)
+        self.verbose = Verbosity(rc_lines(self.taskrc), apps)
+        self.verbosity.set(self.verbose.rows)
         self.beats = {}                     # path → how many settings of yours it wins over
         for o in self.overrides:
             if o.wrong:
                 self.beats[o.wins.path] = self.beats.get(o.wins.path, 0) + 1
         self.apps = {}                      # path → (app, version)
-        for path in {self.path(i) for p in self.panels for i in p.items}:
+        for path in {self.path(i) for p in self.panels[:3] for i in p.items}:
             app = tw_app.find_app(path, apps)
             if app:
                 self.apps[path] = app, apps[app][0]
@@ -862,7 +867,7 @@ class HooksScreen(Tab):
     def related(self, row):
         """Whether row belongs to the app of the selected item, and isn't that item."""
         item = self.focus.item
-        if item is None or row is item or isinstance(row, str):
+        if item is None or row is item or isinstance(row, (str, Word)) or isinstance(item, Word):
             return False
         app = self.apps.get(self.path(item))
         return app is not None and self.apps.get(self.path(row)) == app
@@ -900,6 +905,11 @@ class HooksScreen(Tab):
             if self.focus is self.scripts:
                 segs += [(f"  tw {keyword}" if kind == "command" else f"  tw runs it around every command ({kind})", D)
                          for keyword, kind in self.wrappers.get(item.name, [])]
+        elif isinstance(item, Word):
+            segs.append((item.name, H | curses.A_BOLD))
+            if item.note:
+                segs.append((f"  {item.note}", WN))
+            segs += [(f"  {item.sample}", H), (f"  {self.verbose.where}", D)]
         elif item:
             segs += [(rc_path(item.target), H | curses.A_BOLD),
                      *self.app_name(item, D),
@@ -922,12 +932,7 @@ class HooksScreen(Tab):
             self.listing.draw(self.top, self.tabs)
             return
         draw_header(scr, [*self.tabs, self.header()])
-        if w >= HOOKS_W + SCRIPTS_W + INCLUDES_MIN_W:
-            x2 = HOOKS_W + SCRIPTS_W
-            shown = [(self.hooks, 0, HOOKS_W - 1), (self.scripts, HOOKS_W, SCRIPTS_W - 1),
-                     (self.includes, x2, w - x2 - 1)]
-        else:                               # no room side by side: the focused one alone
-            shown = [(self.focus, 0, w - 1)]
+        shown = self.layout(w)
         body_h = max(1, h - self.top - 1)
         for panel, _, _ in shown:
             self.scroll_panel(panel, body_h)
@@ -938,7 +943,9 @@ class HooksScreen(Tab):
         if self.message:
             bar = "  " + self.message
         else:
-            bar = "  Space on/off  Enter app page" + \
+            words = self.focus is self.verbosity
+            bar = "  Space on/off" + ("  d say nothing  s standard  e everything" if words else
+                                      "  Enter app page  v verbosity") + \
                   ("  d all off  e all on" if self.focus is self.hooks else "") + \
                   ("  m move .taskrc's to included.rc" if self.focus is self.includes else "") + \
                   (f"  o overrides ({sum(self.beats.values())} of yours)" if self.beats else
@@ -947,6 +954,27 @@ class HooksScreen(Tab):
                   (f"  u undo {self.undo[-1][0]}" if self.undo else "") + "  Tab panel  r reread  q quit"
         draw_status(scr, bar, keys=not self.message)
         scr.refresh()
+
+    def layout(self, w):
+        """[(list, x, width)]: all four side by side, or the three around the focused one, or that one alone."""
+        last = self.focus is self.verbosity
+        rest = w - HOOKS_W - SCRIPTS_W
+        full = max([INCLUDES_MIN_W, *(cells(self.name(i)) + 5 for i in self.includes.items)])  # no row of it cut
+        if rest >= full + VERBOSITY_MIN_W:
+            full = max(full, rest - VERBOSITY_W)
+            columns = [(self.hooks, HOOKS_W), (self.scripts, SCRIPTS_W), (self.includes, full),
+                       (self.verbosity, rest - full)]
+        elif w >= HOOKS_W + SCRIPTS_W + INCLUDES_MIN_W:
+            columns = [(self.scripts, SCRIPTS_W), (self.includes, INCLUDES_MIN_W),
+                       (self.verbosity, w - SCRIPTS_W - INCLUDES_MIN_W)] if last else \
+                      [(self.hooks, HOOKS_W), (self.scripts, SCRIPTS_W), (self.includes, rest)]
+        else:
+            return [(self.focus, 0, w - 1)]
+        x, shown = 0, []
+        for panel, width in columns:
+            shown.append((panel, x, width - 1))
+            x += width
+        return shown
 
     def title(self, panel):
         items = [i for i in panel.items if getattr(i, "event", None) != OTHER or panel is self.scripts]
@@ -980,8 +1008,10 @@ class HooksScreen(Tab):
                 put(self.scr, y, x, f"── {row} ".ljust(width, "─"),
                     curses.color_pair(CP_TITLE) | curses.A_BOLD, width)
                 continue
-            broken = row.missing if isinstance(row, Include) else row.mode is None
-            text = f" {'✗' if broken else '●' if row.on else '○'} {self.name(row)}"
+            broken = bool(row.shut) if isinstance(row, Word) else \
+                row.missing if isinstance(row, Include) else row.mode is None
+            mark = "●" if row.on else "○"
+            text = clip(f" {'✗' if broken and not isinstance(row, Word) else mark} {self.name(row)}", width)
             if i == panel.cursor:
                 attr = curses.color_pair(CP_SELECTED if panel is self.focus else CP_TITLE) | curses.A_BOLD
                 if panel is not self.focus:
@@ -996,6 +1026,8 @@ class HooksScreen(Tab):
                 put(self.scr, y, x, "▌", curses.color_pair(CP_TITLE) | curses.A_BOLD, width)
 
     def name(self, row):
+        if isinstance(row, Word):
+            return f"{row.name:<9} {row.sample}"
         if isinstance(row, Include):
             beats = self.beats.get(row.target) if row.on else 0
             return rc_path(row.target) + (f"  ! over {beats} of yours" if beats else "") + ("  + new default" if any(n.target == row.target for n in self.new) else "")
@@ -1021,6 +1053,9 @@ class HooksScreen(Tab):
         item = item or self.focus.item
         if item is None:
             return
+        if isinstance(item, Word):
+            self.toggle_word(item)
+            return
         state = "off" if item.on else "on"
         if isinstance(item, Include):
             name = rc_path(item.target)
@@ -1042,6 +1077,35 @@ class HooksScreen(Tab):
         if self.do(item.name, switch, [item], not item.on):
             self.message = f"{item.name} {state}" + \
                 (f", and {', '.join(same)}: they are the same file" if same else "")
+
+    def toggle_word(self, word):
+        if word.opened_by:                  # taking it out of the setting would change nothing
+            self.message = f"{word.name} {word.note}: switch those off first"
+            return
+        if self.set_verbose(self.verbose.words ^ {word.name}, f"{word.name} {'off' if word.named else 'on'}"):
+            now = next(row for row in self.verbosity.rows if row.name == word.name)
+            if now.note:
+                self.message += f", but it {now.note}"
+
+    def set_verbose(self, words, what):
+        """Write the verbose setting. False if it is that already, or the file has changed since it was read."""
+        if words == self.verbose.words:
+            self.message = f"verbosity is that already: {self.verbose.where}"
+            return False
+        local = (self.base / "local.rc").resolve()
+        includes = [i for path, items in load_includes(self.taskrc, 0) for i in items]
+
+        def write():
+            changes = self.verbose.change(words, self.taskrc, next((i for i in includes if i.on and
+                                                                    i.target.resolve() == local), None))
+            if changes is None:
+                raise Changed(f"{rc_path(self.verbose.path)} has changed: r rereads it")
+            return rewrite(changes)
+
+        if not self.do(what, write):
+            return False
+        self.message = f"{what}: {self.verbose.where}"
+        return True
 
     def switch_all(self, on):
         """All of Taskwarrior's hooks; never the libraries beside them, nor the scripts (tw is one)."""
@@ -1081,7 +1145,9 @@ class HooksScreen(Tab):
 
     def open_page(self):
         item = self.focus.item
-        if item:
+        if isinstance(item, Word):
+            self.message = "that is a setting, of no app: Space switches it"
+        elif item:
             self.page = AppPage(self, self.path(item))
 
     def open_new(self):
@@ -1126,7 +1192,7 @@ class HooksScreen(Tab):
             self.focus.move(steps[key])
         elif key in (ord("\t"), curses.KEY_RIGHT, curses.KEY_BTAB, curses.KEY_LEFT):
             step = 1 if key in (ord("\t"), curses.KEY_RIGHT) else -1
-            self.focus = self.panels[(self.panels.index(self.focus) + step) % 3]
+            self.focus = self.panels[(self.panels.index(self.focus) + step) % len(self.panels)]
         elif key == ord(" "):
             self.toggle()
         elif key in (10, 13):
@@ -1136,6 +1202,12 @@ class HooksScreen(Tab):
         elif key == ord("o"):
             item = self.includes.item if self.focus is self.includes else None
             self.listing = OverridesPage(self, item and item.target)
+        elif key == ord("v"):
+            self.focus = self.verbosity
+        elif key in map(ord, "dse") and self.focus is self.verbosity:
+            words, what = {ord("d"): (set(), "saying nothing extra"), ord("s"): (STANDARD, "Taskwarrior's standard"),
+                           ord("e"): (set(ORDER), "saying everything")}[key]
+            self.set_verbose(set(words), what)
         elif key in (ord("d"), ord("e")) and self.focus is self.hooks:
             self.switch_all(key == ord("e"))
         elif key == ord("m") and self.focus is self.includes:
@@ -1150,7 +1222,7 @@ class HooksScreen(Tab):
 
 def start(argv):
     parser = argparse.ArgumentParser(prog="tw-tweak hooks",
-                                     description="Switch hooks, scripts and rc includes on and off, "
+                                     description="Switch hooks, scripts, rc includes and what task says on and off, "
                                                  "and see each app's info, readme and config.")
     parser.add_argument("--dir", metavar="PATH", help="another hooks folder")
     parser.add_argument("--dev", action="store_true", help="use ~/.taskrc-dev and ~/.task-dev")
