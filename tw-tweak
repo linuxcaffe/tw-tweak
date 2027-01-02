@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """tw-tweak: adjust Taskwarrior from the terminal, a tab for each subject.
 
-  tw-tweak                        the tab you used last (at first, Urgency)
+  tw-tweak                        the tab you used last (at first, Summary)
+  tw-tweak summary                what is in force, what needs you, and the way to each
   tw-tweak urgency [SUBSET]       start at projects, tags, virtual, keywords or a UDA
   tw-tweak themes [REPORT]        start at the theme tw shows REPORT in
   tw-tweak reports [REPORT]       build a report: columns, labels, sort and filter, with a live preview
@@ -28,9 +29,9 @@ from tw_tui import (CP_HDR_DIM, CP_HDR_HL, CP_HEADER, TAPPED, Unavailable, area,
 
 VERSION = "1.12.0"
 
-TABS = [("urgency", "Urgency"), ("themes", "Themes"), ("hooks", "Hooks"),
+TABS = [("summary", "Summary"), ("urgency", "Urgency"), ("themes", "Themes"), ("hooks", "Hooks"),
         ("reports", "Reports"), ("contexts", "Contexts"), ("udas", "UDAs"),
-        ("aliases", "Aliases")]   # module tweak_<name>, title
+        ("aliases", "Aliases")]   # module tweak_<name>, title; the key is the place in the list, from 0
 ALIASES = {"theme": "themes", "hook": "hooks", "report": "reports", "context": "contexts", "uda": "udas",
            "alias": "aliases"}
 IDLE_MS = 80        # keys this long apart count as a pause
@@ -83,11 +84,18 @@ class Shell:
         self.screen.enter()
         self.scr.clear()
 
+    def follow(self):
+        """Go where the tab on screen says."""
+        (name, what), self.screen.jump = self.screen.jump, None
+        self.show(name)
+        if self.name == name and what is not None:
+            self.screen.open_at(what)
+
     def draw(self):
         bold = curses.A_BOLD
         w = self.scr.getmaxyx()[1]
         line = []
-        for i, (name, title) in enumerate(TABS, 1):
+        for i, (name, title) in enumerate(TABS):
             attr = curses.color_pair(CP_HDR_HL if name == self.name else CP_HEADER)
             mark = " ✱" if name in self.screens and self.screens[name].pending else ""
             line += [(f" {i} {title}{mark} ", attr | bold), (" ", curses.color_pair(CP_HEADER))]
@@ -127,13 +135,15 @@ class Shell:
                 self.screen.idle()
             elif key == TAPPED:
                 self.screen.message = ""
-            elif ord("1") <= key < ord("1") + len(TABS):
-                self.show(TABS[key - ord("1")][0])
+            elif ord("0") <= key < ord("0") + len(TABS):
+                self.show(TABS[key - ord("0")][0])
             elif key == ord("?"):
                 self.screen.message = tw_docs.show(self.scr, self.name)
                 self.screen.enter()
             elif self.screen.handle(key) is False and self.may_quit():
                 return
+            if self.screen.jump:
+                self.follow()
 
 
 def main(argv):

@@ -26,6 +26,9 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setenv("TASKRC", str(tmp_path / ".taskrc"))
     monkeypatch.delenv("TASKDATA", raising=False)
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    state = tmp_path / ".local/state/tw-tweak"
+    state.mkdir(parents=True)
+    (state / "tab").write_text("urgency\n")     # where the app opens when a test names no tab
     return tmp_path
 
 
@@ -52,7 +55,7 @@ def tui(box):
         drain(0.4)
         for key in keys:
             os.write(fd, key)
-            drain(0.4 if key in (b"1", b"2", b"3", b"4", b"5", b"6", b"7") else 0.08)
+            drain(0.4 if key in (b"0", b"1", b"2", b"3", b"4", b"5", b"6", b"7") else 0.08)
         drain(0.5)
         for _ in range(50):
             done, status = os.waitpid(pid, os.WNOHANG)

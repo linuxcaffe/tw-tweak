@@ -247,6 +247,9 @@ class UdasScreen(Tab):
 
     # ── drawing ──
 
+    def open_at(self, name):
+        self.reload(name)
+
     def enter(self):
         init_colors(ui_mode())
 

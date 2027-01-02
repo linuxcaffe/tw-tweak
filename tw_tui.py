@@ -36,9 +36,13 @@ class Tab:
     tabs = ()           # header lines to draw first (the shell's tab row)
     message = ''        # shown on the status bar until the next key
     pending = ()        # what isn't saved yet
+    jump = None         # (tab, what): set by handle() to have the shell show that tab, at what
 
     def enter(self):
         """Set the colors up; called whenever the tab is shown."""
+
+    def open_at(self, what):
+        """Show what another tab's jump named; None is just the tab."""
 
     def draw(self):
         """Paint everything."""

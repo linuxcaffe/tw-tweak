@@ -59,7 +59,7 @@ def test_selecting_and_binding_a_theme(tui, themes):
 
 
 @pytest.mark.parametrize("args,code,says", [
-    (["nope"], 2, "urgency, themes"), (["--version"], 0, "tw-tweak"),
+    (["nope"], 2, "summary, urgency, themes"), (["--version"], 0, "tw-tweak"),
     (["themes", "nope"], 1, "not a report"), (["themes", "-l"], 0, "aa-light")])
 def test_command_line(tui, themes, args, code, says):
     got, out = tui([], args)
@@ -83,12 +83,11 @@ def test_opens_on_the_tab_used_last(tui, themes):
 
 
 @pytest.mark.parametrize("last", ["nope", "hooks"])      # unknown; can't open: there is no hooks folder
-def test_a_last_tab_that_cannot_open_gives_urgency(tui, themes, last):
+def test_a_last_tab_that_cannot_open_gives_the_summary(tui, themes, last):
     state = themes / ".local/state/tw-tweak/tab"
-    state.parent.mkdir(parents=True)
     state.write_text(last)
     code, out = tui([b"q"])
-    assert code == 0 and "Subsets" in out and state.read_text() == "urgency\n"
+    assert code == 0 and "In force" in out and state.read_text() == "summary\n"
 
 
 def test_launchers_work_through_a_link(themes):

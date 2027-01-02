@@ -11,7 +11,8 @@ from tw_tui import TASK_DIR, ask_key
 
 FILTER = ("task", "FILTER")
 # tab: (README heading, (man page, the line in it to start at), another such or None)
-DOCS = {"urgency": ("Urgency", ("taskrc", "URGENCY"), None),
+DOCS = {"summary": ("Summary", None, None),
+        "urgency": ("Urgency", ("taskrc", "URGENCY"), None),
         "themes": ("Themes", ("task-color", "RULES"), None),
         "hooks": ("Hooks", ("taskrc", "NESTING CONFIGURATION FILES"), None),
         "reports": ("Reports", ("taskrc", "REPORTS"), FILTER),

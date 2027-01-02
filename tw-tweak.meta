@@ -7,7 +7,7 @@ type=wrapper
 description=Adjust Taskwarrior from the terminal: tabs for urgency, color themes, hooks, reports, contexts, UDAs and aliases, with a live preview
 repo=https://github.com/linuxcaffe/tw-tweak
 base_url=https://raw.githubusercontent.com/linuxcaffe/tw-tweak/main
-files=tw-tweak:script,tweak-urgency:script,tweak-themes:script,tweak-hooks:script,tweak-reports:script,theme-wrap.py:script,tw_tui.py:script,tw_app.py:script,tw_docs.py:script,tweak_urgency.py:script,tweak_themes.py:script,tweak_hooks.py:script,tweak_reports.py:script,tweak_contexts.py:script,tweak_clog.py:script,tweak_symbols.py:script,tweak_udas.py:script,tweak_aliases.py:script,tweak_overrides.py:script,tweak_verbosity.py:script,urgency.rc:config,README.md:doc
+files=tw-tweak:script,tweak-urgency:script,tweak-themes:script,tweak-hooks:script,tweak-reports:script,theme-wrap.py:script,tw_tui.py:script,tw_app.py:script,tw_docs.py:script,tweak_urgency.py:script,tweak_themes.py:script,tweak_hooks.py:script,tweak_reports.py:script,tweak_contexts.py:script,tweak_clog.py:script,tweak_symbols.py:script,tweak_udas.py:script,tweak_aliases.py:script,tweak_overrides.py:script,tweak_verbosity.py:script,tweak_summary.py:script,urgency.rc:config,README.md:doc
 included=urgency.rc
 tags=tui,urgency,theme,color,hooks,scripts,includes,reports,contexts,uda,alias,config
 

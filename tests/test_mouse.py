@@ -63,7 +63,7 @@ def test_two_rows_quickly_are_no_double_tap(tui, box):
 
 
 def test_tap_a_tab(tui, themes):  # noqa: F811
-    x = len(" tw-tweak 1.11.4 " + " 1 Urgency  ") + 2
+    x = len(" tw-tweak 1.11.4 " + " 0 Summary  " + " 1 Urgency  ") + 2
     code, out = tui([tap(x, 0), b"q"])
     assert code == 0 and "Preview" in out
 

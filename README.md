@@ -2,6 +2,7 @@
 
 Adjust Taskwarrior from the terminal: one app, a tab for each subject.
 
+- **Summary**: what is in force, whether anything needs you, and the way to each
 - **Urgency**: see every urgency coefficient and set it, for a project, tag, keyword or UDA value
 - **Themes**: preview color themes on your own reports, edit colors and rule precedence, and give a
   report a theme of its own; clog's color rules too, when clog is installed
@@ -23,7 +24,7 @@ Requires Taskwarrior 2.6.x and Python 3.8+.
 ## Usage
 
 ```bash
-tw-tweak                      # the tab you used last (at first, Urgency)
+tw-tweak                      # the tab you used last (at first, Summary)
 tw-tweak urgency projects     # start at a subset: projects, tags, virtual, keywords, or a UDA
 tw-tweak themes list          # start at the theme tw shows the list report in
 tw-tweak themes -l            # list the themes, numbered
@@ -37,7 +38,7 @@ tw-tweak hooks                # hooks, scripts and includes; --dir PATH for anot
 
 From `tw`, all of these work as `tw tweak …`: `tw tweak`, `tw tweak hooks`, `tw tweak themes list`.
 
-`1` to `7` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
+`0` to `7` switch tabs; unsaved changes (`✱`) stay where they are. `q` or `Esc` quits, and asks
 about anything unsaved in any tab (on an app page, `Esc` goes back to the lists). `tweak-urgency`, `tweak-themes`, `tweak-hooks`
 and `tweak-reports` open one tab: they are for the `tw` keywords (`tw urgency`, `tw theme`, `tw hooks`, `tw report`) to run.
 
@@ -71,6 +72,18 @@ themes stay as they are, and tw-tweak uses them.
 
 `tw -r tw-tweak` removes the program and keeps your settings: `urgency.rc`, `themes.rc` and `reports.rc` in
 `~/.task/config/` stay, and stay in effect.
+
+## Summary
+
+Tab `0`, and where tw-tweak opens the first time. Three groups, each row one `Enter` (or double tap) from the place
+it is about:
+
+- **Needs you**, only when something does: a setting of yours undone by an app's file, new defaults waiting, a hook that
+  is a link to nothing, `hooks=off`, an alias or UDA with something wrong, a config Taskwarrior can't read
+- **In force**: the context, the theme, how many hooks run, the verbosity
+- **Yours**: how many coefficients, reports, contexts, aliases and UDAs you have set
+
+Nothing is changed here. `r` rereads; so does coming back to it.
 
 ## Urgency
 

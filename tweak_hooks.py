@@ -1150,6 +1150,22 @@ class HooksScreen(Tab):
         elif item:
             self.page = AppPage(self, self.path(item))
 
+    def open_at(self, what):
+        """From the Summary: overrides, new (defaults), a list by its name, or the path of a hook."""
+        if self.page:
+            self.page.close()
+        self.page = self.listing = None
+        if what == "overrides":
+            self.listing = OverridesPage(self)
+        elif what == "new":
+            self.open_new()
+        elif what in ("hooks", "includes", "verbosity"):
+            self.focus = getattr(self, what)
+        else:
+            self.focus = self.hooks
+            self.hooks.cursor = next((i for i, r in enumerate(self.hooks.rows) if getattr(r, "path", None) == what),
+                                     self.hooks.cursor)
+
     def open_new(self):
         """The page of the next app with a new default waiting, on that file."""
         if not self.new:
